@@ -1,0 +1,7 @@
+# Веб-фреймворк и сервер
+fastapi>=0.115
+uvicorn[standard]>=0.32
+
+# Тестирование
+pytest>=8.3
+httpx>=0.27        # TestClient для FastAPI
