@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Резерв материалов для монтажных заявок: распределение по приоритетам, дефициты и свободные остатки.">
     <title>Резерв материалов для монтажных заявок</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📦</text></svg>">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22><rect width=%2224%22 height=%2224%22 rx=%226%22 fill=%22%236a0dad%22/><path d=%22M12 5.2l6 3.4v6.8l-6 3.4-6-3.4V8.6l6-3.4z%22 fill=%22none%22 stroke=%22white%22 stroke-width=%221.6%22 stroke-linejoin=%22round%22/></svg>">
     <script>
         // тема до первой отрисовки: сохранённый выбор или системная схема
         (function () {
@@ -15,115 +15,123 @@
             if (dark) document.documentElement.setAttribute('data-theme', 'dark');
         })();
     </script>
-    <link rel="stylesheet" href="index.css?v=12">
+    <link rel="stylesheet" href="index.css?v=16">
 </head>
 <body>
 
-    <!-- Header -->
-    <header>
-        <div class="brand">
-            <h1>Резерв материалов</h1>
-            <span class="brand-sub">для монтажных заявок</span>
-        </div>
-        <div class="header-left">
-            <button class="btn btn-purple" id="import-btn">⬇ Импортировать файл</button>
-            <button class="btn btn-orange" id="export-btn">⬆ Экспортировать файл</button>
+    <!-- Спрайт SVG-иконок: stroke наследуется от currentColor -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+        <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3m0 0L8 7m4-4l4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 6L4 10l4 4M4 10h9a5 5 0 0 1 0 10h-3"/></symbol>
+        <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8"/></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+        <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 4v16m0 0l-3-3m3 3l3-3M16 20V4m0 0l-3 3m3-3l3 3"/></symbol>
+    </svg>
+
+    <!-- Единая панель управления -->
+    <header class="appbar">
+        <div class="appbar-actions">
+            <button class="btn btn-accent" id="import-btn" title="JSON-файл с ключами stock и requests">
+                <svg class="icon" aria-hidden="true"><use href="#i-import"/></svg> Импорт
+            </button>
+            <button class="btn btn-ghost" id="export-btn" title="Скачать dataset.json: статусы, дефициты, остатки">
+                <svg class="icon" aria-hidden="true"><use href="#i-export"/></svg> Экспорт
+            </button>
             <input type="file" id="import-input" accept=".json,application/json" hidden>
         </div>
-        <div class="theme-toggle" id="theme-toggle" role="switch" aria-checked="false" tabindex="0"
-             aria-label="Тёмная тема" title="Переключить тему">
-            <span class="theme-icon theme-icon-sun" aria-hidden="true">☀</span>
-            <span class="theme-icon theme-icon-moon" aria-hidden="true">🌙</span>
-            <span class="theme-knob"></span>
+
+        <div class="appbar-view">
+            <div class="segmented" id="filter-seg" role="group" aria-label="Фильтр заявок по статусу">
+                <button type="button" class="seg-btn active" data-view="all" aria-pressed="true">Все</button>
+                <button type="button" class="seg-btn" data-view="reserved" aria-pressed="false">
+                    В резерве <span class="seg-count" id="count-reserved"></span>
+                </button>
+                <button type="button" class="seg-btn" data-view="pending" aria-pressed="false">
+                    Ожидают <span class="seg-count" id="count-pending"></span>
+                </button>
+            </div>
+
+            <div class="dropdown-wrapper">
+                <button class="btn btn-ghost" id="sort-btn" aria-haspopup="true" aria-expanded="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-sort"/></svg>
+                    <span id="sort-current">приоритет ↑</span>
+                    <svg class="icon icon-xs" aria-hidden="true"><use href="#i-chevron"/></svg>
+                </button>
+                <div class="dropdown-menu" id="sort-menu">
+                    <button type="button" class="dropdown-item" data-sort="priority-asc">Приоритет: сначала высокие</button>
+                    <button type="button" class="dropdown-item" data-sort="priority-desc">Приоритет: сначала низкие</button>
+                    <button type="button" class="dropdown-item" data-sort="pending-first">Сначала ожидающие</button>
+                    <button type="button" class="dropdown-item" data-sort="deficit-desc">Больше дефицит — выше</button>
+                    <button type="button" class="dropdown-item" data-sort="id-asc">ID по возрастанию</button>
+                    <button type="button" class="dropdown-item" data-sort="id-desc">ID по убыванию</button>
+                </div>
+            </div>
+
+            <button class="icon-btn" id="theme-toggle" aria-pressed="false" aria-label="Переключить тему">
+                <svg class="icon theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+                <svg class="icon theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+            </button>
         </div>
     </header>
 
-    <!-- Toolbar with Dropdowns -->
-    <div class="toolbar">
-        <div class="toolbar-left">
-            <!-- Sort Dropdown -->
-            <div class="dropdown-wrapper">
-                <button class="btn-outline" id="sort-btn" aria-haspopup="true" aria-expanded="false">
-                    Сортировка: <span id="sort-current">приоритет ↑</span>
-                </button>
-                <div class="dropdown-menu dropdown-menu-sort" id="sort-menu">
-                    <div class="dropdown-header">СОРТИРОВАТЬ ПО ПРИЗНАКУ</div>
-                    <button type="button" class="dropdown-item" data-sort="id-asc">ID {A, B,...} <span>По возрастанию</span></button>
-                    <button type="button" class="dropdown-item" data-sort="id-desc">ID {Z, Y,...} <span>По убыванию</span></button>
-                    <button type="button" class="dropdown-item" data-sort="priority-desc">Приоритет {3, 2, 1...} <span>По убыванию</span></button>
-                    <button type="button" class="dropdown-item" data-sort="priority-asc">Приоритет {1, 2, 3...} <span>По возрастанию</span></button>
-                </div>
-            </div>
-
-            <!-- Filter Dropdown -->
-            <div class="dropdown-wrapper">
-                <button class="btn-outline" id="filter-btn" aria-haspopup="true" aria-expanded="false">≡ Фильтры статусов</button>
-                <div class="dropdown-menu dropdown-menu-filter" id="filter-menu">
-                    <div class="dropdown-header">ФИЛЬТР: СТАТУС ЗАЯВКИ</div>
-                    <div class="dropdown-header dropdown-subheader">Показывать заявки</div>
-                    <div class="filter-options">
-                        <label class="checkbox-label">
-                            <input type="checkbox" checked data-filter="reserved"> В резерве
-                            <span class="filter-count" id="count-reserved"></span>
-                        </label>
-                        <label class="checkbox-label">
-                            <input type="checkbox" checked data-filter="pending"> Ожидают
-                            <span class="filter-count" id="count-pending"></span>
-                        </label>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="toolbar-right">
-            <span class="active-filters" id="active-state">Набор не загружен</span>
-        </div>
+    <!-- Тост -->
+    <div class="status-bar hidden" id="status-bar" role="status" aria-live="polite">
+        <span id="status-text"></span>
+        <button type="button" class="status-close hidden" id="status-close" aria-label="Закрыть сообщение">
+            <svg class="icon icon-xs" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
     </div>
 
-    <!-- Status bar -->
-    <div class="status-bar hidden" id="status-bar" role="status" aria-live="polite"></div>
-
-    <!-- Main Content -->
+    <!-- Рабочая область -->
     <main>
-        <!-- Left Column: Request Rows -->
-        <div class="left-column">
-            <div class="column-head">
-                <h2>Заявки</h2>
-                <span class="column-hint">линия — состав заявки · клик по строке — подробности</span>
-            </div>
+        <section class="left-column">
+            <h2 class="section-title">Заявки</h2>
             <div id="cards-container"></div>
 
-            <button class="btn-plus" id="add-request-btn">＋ Заявка</button>
+            <button class="btn-add" id="add-request-btn">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Заявка
+            </button>
             <form class="inline-form hidden" id="request-form">
                 <div class="form-panel">
                     <div class="edit-row">
                         <input type="text" id="request-id" placeholder="ID заявки" autocomplete="off" aria-label="ID заявки">
                         <div class="chips-area">
                             <span class="chips" id="items-chips"></span>
-                            <button type="button" class="btn-position-add" id="position-add" title="Добавить позицию" aria-label="Добавить позицию">＋</button>
+                            <button type="button" class="btn-position-add" id="position-add" title="Добавить позицию" aria-label="Добавить позицию">
+                                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
+                            </button>
                             <div class="position-row hidden" id="position-row">
-                                <input type="text" id="position-code" placeholder="Код (например, CORD)" autocomplete="off" aria-label="Код материала">
+                                <input type="text" id="position-code" placeholder="Код материала" autocomplete="off" aria-label="Код материала">
                                 <input type="number" id="position-qty" placeholder="Кол-во" min="1" step="1" aria-label="Количество">
                             </div>
                         </div>
-                        <input type="number" id="request-priority" placeholder="Приоритет" min="1" step="1" value="1" aria-label="Приоритет">
+                        <input type="number" id="request-priority" placeholder="Приоритет" min="1" step="1" value="1"
+                               aria-label="Приоритет: 1 — высокий" title="1 — высокий, 2 — средний, 3 — низкий">
                     </div>
                 </div>
                 <div class="form-actions-vertical">
-                    <button type="submit" class="btn-icon confirm" title="Добавить заявку" aria-label="Добавить заявку">✓</button>
-                    <button type="button" class="btn-icon cancel" id="request-cancel" title="Отмена" aria-label="Отмена">✕</button>
+                    <button type="submit" class="btn-icon confirm" title="Добавить заявку" aria-label="Добавить заявку">
+                        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                    </button>
+                    <button type="button" class="btn-icon cancel" id="request-cancel" title="Отмена" aria-label="Отмена">
+                        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+                    </button>
                 </div>
             </form>
-        </div>
+        </section>
 
-        <!-- Right Column: Resources and Summary -->
-        <div class="right-column">
-            <div class="column-head">
-                <h2>Ресурсы</h2>
-                <span class="column-hint">клик по строке — редактирование</span>
-            </div>
+        <aside class="right-column">
+            <h2 class="section-title">Ресурсы</h2>
             <div id="stock-list"></div>
-            <button class="btn-plus" id="add-stock-btn">＋ Ресурс</button>
+            <button class="btn-add" id="add-stock-btn">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Ресурс
+            </button>
             <form class="inline-form hidden" id="stock-form">
                 <div class="form-panel">
                     <div class="edit-row">
@@ -132,33 +140,37 @@
                     </div>
                 </div>
                 <div class="form-actions-vertical">
-                    <button type="submit" class="btn-icon confirm" title="Добавить ресурс" aria-label="Добавить ресурс">✓</button>
-                    <button type="button" class="btn-icon cancel" id="stock-cancel" title="Отмена" aria-label="Отмена">✕</button>
+                    <button type="submit" class="btn-icon confirm" title="Добавить ресурс" aria-label="Добавить ресурс">
+                        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                    </button>
+                    <button type="button" class="btn-icon cancel" id="stock-cancel" title="Отмена" aria-label="Отмена">
+                        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+                    </button>
                 </div>
             </form>
 
             <div id="free-section">
-                <div class="column-head">
-                    <h2>Остатки</h2>
-                    <span class="column-hint">заливка: свободная часть слева</span>
-                </div>
+                <h2 class="section-title">Остатки</h2>
                 <div id="free-list"></div>
             </div>
 
             <div class="summary" id="summary"></div>
-        </div>
+        </aside>
     </main>
 
-    <!-- Tooltip for resource line details -->
+    <!-- Табличка заявки: тултип / закрепление по клику -->
     <div id="tooltip" role="tooltip" aria-hidden="true"></div>
 
     <!-- Оверлей drag & drop импорта -->
     <div id="dropzone" class="hidden" aria-hidden="true">
-        <div class="dropzone-card">📦 Отпустите JSON-файл набора</div>
+        <div class="dropzone-card">
+            <svg class="icon icon-xl" aria-hidden="true"><use href="#i-box"/></svg>
+            Отпустите JSON-файл набора
+        </div>
     </div>
 
     <!-- Баннер: старый script.js из кэша браузера -->
-    <div id="stale-cache" class="status-bar error hidden" style="top:12px;">
+    <div id="stale-cache" class="status-bar error top hidden">
         Код страницы устарел (кэш браузера). Нажмите Ctrl+Shift+R для обновления.
     </div>
     <script>
@@ -171,7 +183,6 @@
         });
     </script>
 
-    <!-- Link to JavaScript -->
-    <script src="script.js?v=12"></script>
+    <script src="script.js?v=16"></script>
 </body>
 </html>

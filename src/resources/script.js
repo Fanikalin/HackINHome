@@ -1,4 +1,4 @@
-// Dashboard UI — интеграция с бэкендом через POST /api и раздачу статики GET /files
+// Консоль диспетчера — интеграция с бэкендом через POST /api и раздачу статики GET /files
 // Распределение выполняется сервером при любом событии изменения набора.
 // Ошибки валидации не выводятся текстом: невалидное поле обводится красным.
 
@@ -14,37 +14,49 @@ const API = {
 const state = {
     view: null,           // последний ответ сервера {stock, requests, free_stock, summary}
     sort: 'priority-asc', // порядок обработки: приоритет 1 раньше 2 и 3
+    filterView: 'all',    // all | reserved | pending
     filters: { reserved: true, pending: true },
     messages: null,       // каталог сообщений об ошибках с сервера
     draftItems: new Map(), // позиции новой заявки: код -> количество
     confirmUnknown: false, // первый ✓ по неизвестным ресурсам уже сделан
 };
 
-const SORT_LABELS = {
-    'id-asc': 'ID по возрастанию',
-    'id-desc': 'ID по убыванию',
-    'priority-desc': 'приоритет по убыванию',
-    'priority-asc': 'приоритет по возрастанию',
-};
-
 const SORT_SHORT = {
     'id-asc': 'ID ↑',
     'id-desc': 'ID ↓',
-    'priority-desc': 'приоритет ↓',
     'priority-asc': 'приоритет ↑',
+    'priority-desc': 'приоритет ↓',
+    'deficit-desc': 'дефицит ↓',
+    'pending-first': 'ожидающие',
 };
+
+const deficitSum = (r) => Object.values(r.deficit || {}).reduce((a, b) => a + b, 0);
 
 const SORTS = {
     'id-asc': (a, b) => a.id.localeCompare(b.id),
     'id-desc': (a, b) => b.id.localeCompare(a.id),
     'priority-desc': (a, b) => b.priority - a.priority || a.id.localeCompare(b.id),
     'priority-asc': (a, b) => a.priority - b.priority || a.id.localeCompare(b.id),
+    'deficit-desc': (a, b) => deficitSum(b) - deficitSum(a) || a.priority - b.priority || a.id.localeCompare(b.id),
+    'pending-first': (a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1)
+        || a.priority - b.priority || a.id.localeCompare(b.id),
 };
 
 const STATUS_LABELS = {
     reserved: 'В резерве',
     pending: 'Ожидает',
 };
+
+// приоритет словами: 1 — высокий, 2 — средний, 3 и ниже — низкий
+function priorityMeta(priority) {
+    if (priority === 1) return { label: 'Высокий', cls: 'prio-1' };
+    if (priority === 2) return { label: 'Средний', cls: 'prio-2' };
+    if (priority === 3) return { label: 'Низкий', cls: 'prio-3' };
+    return { label: `Приоритет ${priority}`, cls: 'prio-3' };
+}
+
+// SVG-иконки из спрайта index.html (без внешних шрифтов и смайликов)
+const icon = (name, cls = 'icon') => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 const LOCAL_MESSAGES = {
     network_error: 'Сервер недоступен. Убедитесь, что бэкенд запущен.',
@@ -72,13 +84,11 @@ const STOCK_FIELD_ERRORS = {
 document.addEventListener('DOMContentLoaded', () => {
 
     // --- DOM ---
-    const body = document.body;
     const cardsContainer = document.getElementById('cards-container');
     const stockList = document.getElementById('stock-list');
     const freeList = document.getElementById('free-list');
     const freeSection = document.getElementById('free-section');
     const summaryEl = document.getElementById('summary');
-    const activeState = document.getElementById('active-state');
     const statusBar = document.getElementById('status-bar');
     const tooltip = document.getElementById('tooltip');
     const importBtn = document.getElementById('import-btn');
@@ -98,20 +108,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const sortBtn = document.getElementById('sort-btn');
     const sortMenu = document.getElementById('sort-menu');
     const sortCurrent = document.getElementById('sort-current');
-    const filterBtn = document.getElementById('filter-btn');
-    const filterMenu = document.getElementById('filter-menu');
+    const filterSeg = document.getElementById('filter-seg');
     const filterCounts = {
         reserved: document.getElementById('count-reserved'),
         pending: document.getElementById('count-pending'),
     };
 
-    // --- Theme Toggling Logic (sun/moon switch) ---
-    // Тема живёт на <html> (ставится ещё до отрисовки в index.html) и в localStorage
+    // --- Тема: кнопка-иконка, выбор живёт в localStorage и ставится до отрисовки ---
     const themeToggle = document.getElementById('theme-toggle');
     const root = document.documentElement;
 
     function syncThemeToggle() {
-        themeToggle.setAttribute('aria-checked', String(root.getAttribute('data-theme') === 'dark'));
+        const dark = root.getAttribute('data-theme') === 'dark';
+        themeToggle.setAttribute('aria-pressed', String(dark));
+        themeToggle.title = dark ? 'Светлая тема' : 'Тёмная тема';
     }
 
     function toggleTheme() {
@@ -128,84 +138,58 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     themeToggle.addEventListener('click', toggleTheme);
-    themeToggle.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            toggleTheme();
-        }
-    });
     syncThemeToggle();
 
-    // --- Dropdown Logic ---
-    const closeAllDropdowns = () => {
+    // --- Меню сортировки ---
+    const closeSortMenu = () => {
         sortMenu.classList.remove('show');
-        filterMenu.classList.remove('show');
         sortBtn.setAttribute('aria-expanded', 'false');
-        filterBtn.setAttribute('aria-expanded', 'false');
     };
 
-    const openDropdown = (menu, btn) => {
-        closeAllDropdowns();
-        menu.classList.add('show');
-        btn.setAttribute('aria-expanded', 'true');
+    const openSortMenu = () => {
+        sortMenu.classList.add('show');
+        sortBtn.setAttribute('aria-expanded', 'true');
     };
 
     sortBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const isOpen = sortMenu.classList.contains('show');
-        closeAllDropdowns();
-        if (!isOpen) openDropdown(sortMenu, sortBtn);
-    });
-
-    filterBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const isOpen = filterMenu.classList.contains('show');
-        closeAllDropdowns();
-        if (!isOpen) openDropdown(filterMenu, filterBtn);
+        closeSortMenu();
+        if (!isOpen) openSortMenu();
     });
 
     sortMenu.addEventListener('click', (e) => e.stopPropagation());
-    filterMenu.addEventListener('click', (e) => e.stopPropagation());
 
-    // клавиатура: стрелки перемещают фокус по пунктам, Escape закрывает (ниже)
-    function menuKeys(menu, btn) {
-        btn.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                openDropdown(menu, btn);
-                const first = menu.querySelector('.dropdown-item, input');
-                if (first) first.focus();
-            }
-        });
-        menu.addEventListener('keydown', (e) => {
-            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    sortBtn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
             e.preventDefault();
-            const items = [...menu.querySelectorAll('.dropdown-item, input')];
-            const index = items.indexOf(document.activeElement);
-            const next = e.key === 'ArrowDown'
-                ? (index + 1) % items.length
-                : (index - 1 + items.length) % items.length;
-            items[next].focus();
-        });
-    }
-    menuKeys(sortMenu, sortBtn);
-    menuKeys(filterMenu, filterBtn);
+            openSortMenu();
+            const first = sortMenu.querySelector('.dropdown-item');
+            if (first) first.focus();
+        }
+    });
+
+    sortMenu.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const items = [...sortMenu.querySelectorAll('.dropdown-item')];
+        const index = items.indexOf(document.activeElement);
+        const next = e.key === 'ArrowDown'
+            ? (index + 1) % items.length
+            : (index - 1 + items.length) % items.length;
+        items[next].focus();
+    });
 
     document.addEventListener('click', () => {
-        closeAllDropdowns();
+        closeSortMenu();
         closePinned();
     });
 
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
         if (sortMenu.classList.contains('show')) {
-            closeAllDropdowns();
+            closeSortMenu();
             sortBtn.focus();
-            return;
-        }
-        if (filterMenu.classList.contains('show')) {
-            closeAllDropdowns();
-            filterBtn.focus();
             return;
         }
         const row = pinnedRow;
@@ -213,10 +197,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (row) row.focus();
     });
 
-    // клики внутри таблички не закрывают её
-    tooltip.addEventListener('click', (e) => e.stopPropagation());
-
-    // --- Red outline instead of validation messages ---
+    // --- Красная обводка вместо текста ошибки ---
     function markInvalid(...elements) {
         for (const el of elements) {
             if (el) el.classList.add('invalid');
@@ -275,12 +256,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     let statusTimer = null;
+    const statusText = document.getElementById('status-text');
+    const statusClose = document.getElementById('status-close');
 
-    // строка статуса — только для успешных действий и информации без привязки к полю
+    statusClose.addEventListener('click', () => statusBar.classList.add('hidden'));
+
+    // тост — только для успешных действий и информации без привязки к полю
     function showStatus(text, kind = 'info', sticky = false) {
         clearTimeout(statusTimer);
-        statusBar.textContent = text;
+        statusText.textContent = text;
         statusBar.className = `status-bar ${kind}`;
+        statusBar.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+        statusClose.classList.toggle('hidden', !(sticky || kind === 'error'));
         if (!sticky && kind !== 'error') {
             statusTimer = setTimeout(() => statusBar.classList.add('hidden'), 4000);
         }
@@ -296,8 +283,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- Rendering ---
-    // раскраска сегментов линии заявки по каждому ресурсу:
-    // ширина сегмента пропорциональна количеству ресурса в заявке
+    // сегменты линии заявки: ширина пропорциональна количеству ресурса в заявке
     function lineSegments(request) {
         const entries = Object.entries(request.items);
         if (!entries.length) {
@@ -317,28 +303,19 @@ document.addEventListener('DOMContentLoaded', () => {
             .sort(SORTS[state.sort]);
 
         if (!requests.length) {
-            // пустое состояние: приглашение импортировать набор или собрать вручную
             const empty = document.createElement('div');
             empty.className = 'empty-state';
-            const icon = document.createElement('div');
-            icon.className = 'empty-icon';
-            icon.textContent = '📦';
-            icon.setAttribute('aria-hidden', 'true');
-            const title = document.createElement('div');
-            title.className = 'empty-title';
-            title.textContent = 'Набор не загружен';
-            const text = document.createElement('div');
-            text.className = 'empty-text';
-            text.textContent = 'Импортируйте JSON-файл с заявками и остатками — или добавьте заявки и ресурсы вручную.';
+            empty.innerHTML = `${icon('box', 'icon icon-xl')}
+                <div class="empty-text">Набор не загружен — импортируйте JSON или добавьте заявки вручную.</div>`;
             const action = document.createElement('button');
             action.type = 'button';
-            action.className = 'btn btn-purple';
-            action.textContent = '⬇ Импортировать файл';
+            action.className = 'btn btn-accent';
+            action.innerHTML = `${icon('import')} Импорт файла`;
             action.addEventListener('click', (e) => {
                 e.stopPropagation();
                 importInput.click();
             });
-            empty.append(icon, title, text, action);
+            empty.appendChild(action);
             cardsContainer.appendChild(empty);
             return;
         }
@@ -346,30 +323,31 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!visible.length) {
             const empty = document.createElement('div');
             empty.className = 'row empty';
-            empty.textContent = 'Под текущие фильтры не попадает ни одна заявка — включите статусы в фильтрах';
+            empty.textContent = 'Ни одна заявка не подходит под фильтр';
             cardsContainer.appendChild(empty);
             return;
         }
 
         visible.forEach((request, index) => {
+            const prio = priorityMeta(request.priority);
             const row = document.createElement('div');
             row.className = 'row request-row';
             row.tabIndex = 0;
-            row.setAttribute('role', 'button');
-            row.setAttribute('aria-expanded', 'false');
+            // group, а не button: внутри живёт кнопка отмены резерва
+            row.setAttribute('role', 'group');
             row.setAttribute('aria-label',
-                `Заявка ${request.id}, приоритет ${request.priority}, ${STATUS_LABELS[request.status]}. Подробности — Enter`);
-            row.style.animationDelay = `${Math.min(index * 35, 350)}ms`;
-
-            const head = document.createElement('div');
-            head.className = 'row-head';
+                `Заявка ${request.id}, приоритет ${prio.label.toLowerCase()}, ${STATUS_LABELS[request.status]}`);
+            row.style.animationDelay = `${Math.min(index * 25, 250)}ms`;
+            row.dataset.id = request.id;
 
             const id = document.createElement('span');
             id.className = 'row-id';
             id.textContent = request.id;
 
+            // линия фиксированной ширины: одинаковый масштаб у всех заявок
             const line = document.createElement('div');
-            line.className = `row-line status-${request.status}`;
+            line.className = 'row-bar';
+            line.title = Object.entries(request.items).map(([c, q]) => `${c} ×${q}`).join(' · ') || 'Позиции не заданы';
             for (const seg of lineSegments(request)) {
                 const el = document.createElement('span');
                 el.className = `seg ${seg.state}`;
@@ -377,39 +355,30 @@ document.addEventListener('DOMContentLoaded', () => {
                 line.appendChild(el);
             }
 
+            const priority = document.createElement('span');
+            priority.className = `row-priority ${prio.cls}`;
+            priority.title = `Приоритет ${request.priority}`;
+            priority.innerHTML = `<span class="prio-label">${prio.label}</span>`;
+
             const status = document.createElement('span');
             status.className = `row-status status-${request.status}`;
             status.textContent = STATUS_LABELS[request.status];
 
-            head.append(id, line, status);
+            row.append(id, line, priority, status);
 
-            // отмена резерва — прямо в строке, без открытия таблички
+            // отмена резерва — единственная кнопка отмены, прямо в строке
             if (request.status === 'reserved') {
                 const cancel = document.createElement('button');
                 cancel.type = 'button';
                 cancel.className = 'row-cancel';
                 cancel.title = `Отменить резерв заявки ${request.id}`;
-                const full = document.createElement('span');
-                full.className = 'row-cancel-full';
-                full.textContent = 'Отменить резерв';
-                const short = document.createElement('span');
-                short.className = 'row-cancel-short';
-                short.textContent = 'Отменить';
-                cancel.append(full, short);
+                cancel.innerHTML = `${icon('undo')}<span class="row-cancel-full">Отменить резерв</span><span class="row-cancel-short">Отменить</span>`;
                 cancel.addEventListener('click', (e) => {
                     e.stopPropagation();
                     onCardAction(request);
                 });
-                head.appendChild(cancel);
+                row.appendChild(cancel);
             }
-
-            const priority = document.createElement('span');
-            priority.className = 'row-priority';
-            priority.title = 'Приоритет';
-            priority.textContent = request.priority;
-            head.appendChild(priority);
-
-            row.append(head);
 
             // дефицит ожидающей заявки виден сразу: коды и количества
             if (request.status === 'pending') {
@@ -434,13 +403,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.appendChild(deficit);
             }
 
-            row.dataset.id = request.id;
             bindTooltip(line, request, row);
             row.addEventListener('click', (e) => {
                 e.stopPropagation();
                 togglePinned(request, row);
             });
             row.addEventListener('keydown', (e) => {
+                // Enter/Space на вложенной кнопке не должны открывать табличку
+                if (e.target !== row) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     togglePinned(request, row);
@@ -467,39 +437,40 @@ document.addEventListener('DOMContentLoaded', () => {
             const name = document.createElement('span');
             name.className = 'row-id';
             name.textContent = code;
-
             row.append(name);
-
-            if (totals) {
-                // заливка всей плитки: свободная часть = --tile-free, распределённая = --bar-track
-                const total = totals[code] || 0;
-                const free = qty;
-                const pct = total > 0 ? Math.round((free / total) * 100) : 0;
-                row.style.background =
-                    `linear-gradient(to right, var(--tile-free) ${pct}%, var(--bar-track) ${pct}%)`;
-                row.title = `${code}: свободно ${free} из ${total}`;
-            }
 
             const qtyEl = document.createElement('span');
             qtyEl.className = 'row-qty';
             qtyEl.textContent = qty;
-
             row.append(qtyEl);
 
             if (totals) {
+                // остатки только для чтения: свободная часть от общего количества
+                const total = totals[code] || 0;
+                const pct = total > 0 ? Math.round((qty / total) * 100) : 0;
                 const totalEl = document.createElement('span');
                 totalEl.className = 'row-total';
-                totalEl.textContent = `/ ${totals[code] || 0}`;
+                totalEl.textContent = `/ ${total}`;
                 row.append(totalEl);
+
+                const meter = document.createElement('div');
+                meter.className = 'row-meter';
+                const fill = document.createElement('span');
+                fill.style.width = `${pct}%`;
+                meter.appendChild(fill);
+                row.append(meter);
+
+                row.title = `${code}: свободно ${qty} из ${total}`;
+                row.classList.toggle('zero', qty === 0);
             }
 
             if (editable) {
-                const total = (totals && totals[code]) ?? qty;
+                // вся строка кликабельна — отдельная иконка не нужна
                 row.classList.add('clickable');
                 row.title = 'Нажмите, чтобы отредактировать';
                 row.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    startResourceEdit(row, code, total);
+                    startResourceEdit(row, code, (totals && totals[code]) ?? qty);
                 });
             }
 
@@ -513,7 +484,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // скрытый «двойник» для точного замера ширины текста тем же шрифтом
     const inputMeasure = document.createElement('span');
     inputMeasure.style.cssText =
-        'position:absolute;left:-9999px;visibility:hidden;white-space:pre;font-size:14px;';
+        'position:absolute;left:-9999px;visibility:hidden;white-space:pre;font-size:13px;';
     document.body.appendChild(inputMeasure);
 
     function startResourceEdit(row, code, total) {
@@ -643,31 +614,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function renderActiveState() {
-        if (!state.view) {
-            activeState.textContent = 'Набор не загружен';
-            return;
-        }
-        const filters = Object.entries(state.filters)
-            .filter(([, on]) => on)
-            .map(([status]) => STATUS_LABELS[status].toLowerCase())
-            .join(', ') || 'ничего';
-        activeState.textContent =
-            `Заявок: ${state.view.requests.length} · сортировка: ${SORT_LABELS[state.sort]} · фильтр: ${filters}`;
-    }
-
-    // подпись текущей сортировки, отметка в меню и счётчики в фильтрах
+    // текущая сортировка, отметка в меню, сегменты фильтра и счётчики
     function renderToolbarState() {
         sortCurrent.textContent = SORT_SHORT[state.sort];
         sortMenu.querySelectorAll('.dropdown-item').forEach((item) => {
             item.classList.toggle('active', item.dataset.sort === state.sort);
+        });
+        filterSeg.querySelectorAll('.seg-btn').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.view === state.filterView);
+            btn.setAttribute('aria-pressed', String(btn.dataset.view === state.filterView));
         });
         const counts = { reserved: 0, pending: 0 };
         for (const request of (state.view && state.view.requests) || []) {
             counts[request.status] += 1;
         }
         for (const [status, el] of Object.entries(filterCounts)) {
-            el.textContent = state.view ? `(${counts[status]})` : '';
+            el.textContent = state.view ? counts[status] : '';
         }
     }
 
@@ -675,13 +637,12 @@ document.addEventListener('DOMContentLoaded', () => {
     function render() {
         const view = state.view;
         renderRows(view ? view.requests : []);
-        renderList(stockList, view ? view.stock : {}, null, true, 'Ресурсов пока нет — добавьте кнопкой «＋ Ресурс»');
+        renderList(stockList, view ? view.stock : {}, null, true, 'Ресурсов нет');
         // «Остатки» имеют смысл только при наличии ресурсов
         const hasStock = Boolean(view && Object.keys(view.stock || {}).length);
         freeSection.classList.toggle('hidden', !hasStock);
-        renderList(freeList, view ? view.free_stock : {}, view ? view.stock : null, true);
+        renderList(freeList, view ? view.free_stock : {}, view ? view.stock : null, false);
         renderSummary(view ? view.summary : null);
-        renderActiveState();
         renderToolbarState();
 
         // закреплённая табличка обновляется свежими данными
@@ -703,7 +664,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let hoverRequest = null;
 
     function closePinned() {
-        if (pinnedRow) pinnedRow.setAttribute('aria-expanded', 'false');
         pinnedRequest = null;
         pinnedRow = null;
         hideTooltip();
@@ -714,20 +674,18 @@ document.addEventListener('DOMContentLoaded', () => {
             closePinned();
             return;
         }
-        if (pinnedRow) pinnedRow.setAttribute('aria-expanded', 'false');
         pinnedRequest = request;
         pinnedRow = row;
-        row.setAttribute('aria-expanded', 'true');
         renderTooltip();
     }
 
     function tooltipHtml(request, pinned) {
-        const status = request.status;
+        const prio = priorityMeta(request.priority);
         const close = pinned
-            ? '<button type="button" class="tt-close" title="Закрыть">×</button>'
+            ? `<button type="button" class="tt-close" title="Закрыть" aria-label="Закрыть">${icon('x')}</button>`
             : '';
         const parts = [
-            `<div class="tt-title">${request.id} · Приоритет ${request.priority} · ${STATUS_LABELS[status]}${close}</div>`,
+            `<div class="tt-title">${request.id} · ${prio.label} приоритет · ${STATUS_LABELS[request.status]}${close}</div>`,
         ];
 
         if (Object.keys(request.items).length) {
@@ -735,7 +693,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const free = (state.view && state.view.free_stock[code]) ?? 0;
                 const short = (request.deficit && request.deficit[code]) || 0;
                 const statusCell = short > 0
-                    ? '<span class="tt-short">не хватает</span>'
+                    ? `<span class="tt-short">не хватает ${short}</span>`
                     : '<span class="tt-ok">хватает</span>';
                 return `<tr><td>${code}</td><td>${qty}</td><td>${free}</td><td>${statusCell}</td></tr>`;
             }).join('');
@@ -749,10 +707,6 @@ document.addEventListener('DOMContentLoaded', () => {
             `);
         } else {
             parts.push('<div class="tt-muted">Позиции не заданы.</div>');
-        }
-
-        if (pinned && status === 'reserved') {
-            parts.push('<button type="button" class="tt-action">Отменить резерв</button>');
         }
 
         return parts.join('');
@@ -771,7 +725,6 @@ document.addEventListener('DOMContentLoaded', () => {
         tooltip.setAttribute('aria-hidden', String(!pinned));
         if (pinned) {
             tooltip.setAttribute('aria-label', `Заявка ${request.id}`);
-            if (pinnedRow) pinnedRow.setAttribute('aria-expanded', 'true');
         }
         tooltip.style.display = 'block';
 
@@ -781,14 +734,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 e.stopPropagation();
                 closePinned();
             });
-            const action = tooltip.querySelector('.tt-action');
-            if (action) {
-                action.addEventListener('click', async (e) => {
-                    e.stopPropagation();
-                    await onCardAction(pinnedRequest);
-                    closePinned();
-                });
-            }
             positionPinned();
         }
     }
@@ -878,32 +823,6 @@ document.addEventListener('DOMContentLoaded', () => {
         importFile(file);
     });
 
-    // --- Drag & drop: JSON-файл можно бросить прямо на страницу ---
-    const dropzone = document.getElementById('dropzone');
-    let dragDepth = 0;
-    const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
-
-    window.addEventListener('dragenter', (e) => {
-        if (!hasFiles(e)) return;
-        e.preventDefault();
-        dragDepth += 1;
-        dropzone.classList.remove('hidden');
-    });
-    window.addEventListener('dragover', (e) => {
-        if (hasFiles(e)) e.preventDefault();
-    });
-    window.addEventListener('dragleave', () => {
-        dragDepth = Math.max(0, dragDepth - 1);
-        if (!dragDepth) dropzone.classList.add('hidden');
-    });
-    window.addEventListener('drop', (e) => {
-        dragDepth = 0;
-        dropzone.classList.add('hidden');
-        if (!hasFiles(e) || !e.dataTransfer.files.length) return;
-        e.preventDefault();
-        importFile(e.dataTransfer.files[0]);
-    });
-
     exportBtn.addEventListener('click', async () => {
         const data = await api(API.export);
         if (data && data.error) {
@@ -924,10 +843,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     async function onCardAction(request) {
-        if (request.status !== 'reserved') {
-            // подробная информация по ожидающей заявке — в тултипе линии
-            return;
-        }
+        if (request.status !== 'reserved') return;
         const before = new Set(
             ((state.view && state.view.requests) || [])
                 .filter((r) => r.status === 'reserved')
@@ -961,8 +877,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'chip-x';
-            remove.textContent = '×';
+            remove.innerHTML = icon('x', 'icon icon-xs');
             remove.title = 'Убрать позицию';
+            remove.setAttribute('aria-label', `Убрать позицию ${code}`);
             remove.addEventListener('click', () => {
                 state.draftItems.delete(code);
                 state.confirmUnknown = false;
@@ -1179,31 +1096,62 @@ document.addEventListener('DOMContentLoaded', () => {
         item.addEventListener('click', () => {
             state.sort = item.dataset.sort;
             render();
-            closeAllDropdowns();
+            closeSortMenu();
+            sortBtn.focus();
         });
     });
 
-    // --- Фильтр статусов (локальная перегруппировка без запроса) ---
-    filterMenu.querySelectorAll('input[data-filter]').forEach((checkbox) => {
-        checkbox.addEventListener('change', () => {
-            state.filters[checkbox.dataset.filter] = checkbox.checked;
+    // --- Фильтр статусов: сегменты «все / в резерве / ожидают» ---
+    const FILTER_VIEWS = {
+        all: { reserved: true, pending: true },
+        reserved: { reserved: true, pending: false },
+        pending: { reserved: false, pending: true },
+    };
+
+    filterSeg.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            state.filterView = btn.dataset.view;
+            state.filters = { ...FILTER_VIEWS[state.filterView] };
             render();
         });
+    });
+
+    // --- Drag & drop: JSON-файл можно бросить прямо на страницу ---
+    const dropzone = document.getElementById('dropzone');
+    let dragDepth = 0;
+    const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
+
+    window.addEventListener('dragenter', (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth += 1;
+        dropzone.classList.remove('hidden');
+    });
+    window.addEventListener('dragover', (e) => {
+        if (hasFiles(e)) e.preventDefault();
+    });
+    window.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (!dragDepth) dropzone.classList.add('hidden');
+    });
+    window.addEventListener('drop', (e) => {
+        dragDepth = 0;
+        dropzone.classList.add('hidden');
+        if (!hasFiles(e) || !e.dataTransfer.files.length) return;
+        e.preventDefault();
+        importFile(e.dataTransfer.files[0]);
     });
 
     // Восстановление набора после перезагрузки страницы: данные живут на сервере
     // в сессии пользователя (кука hih_session) и не сбрасываются при обновлении.
     async function restoreState() {
-        console.log('[HIH] сессия:', getSessionId().slice(0, 8));
         const view = await api(API.state);
         if (view && !view.error) {
             state.view = view;
             render();
             const total = view.summary ? view.summary.total : (view.requests || []).length;
             showStatus(`Восстановлено: ${total} заявок.`, 'info');
-            console.log('[HIH] набор восстановлен:', view.summary);
         } else {
-            console.warn('[HIH] сессия пуста или ошибка:', view && view.error);
             render();
         }
     }
