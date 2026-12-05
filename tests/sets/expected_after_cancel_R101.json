@@ -1,0 +1,35 @@
+{
+  "requests": [
+    {
+      "id": "R103",
+      "status": "reserved",
+      "shortages": {}
+    },
+    {
+      "id": "R101",
+      "status": "cancelled",
+      "shortages": {}
+    },
+    {
+      "id": "R102",
+      "status": "reserved",
+      "shortages": {}
+    },
+    {
+      "id": "R104",
+      "status": "reserved",
+      "shortages": {}
+    }
+  ],
+  "free_stock": {
+    "ADAPTER": 0,
+    "CORD": 0,
+    "ONT": 1
+  },
+  "summary": {
+    "total": 4,
+    "reserved": 3,
+    "pending": 0,
+    "cancelled": 1
+  }
+}

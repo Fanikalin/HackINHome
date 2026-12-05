@@ -15,6 +15,7 @@ from .validation import (
 class Status(str, Enum):
     RESERVED = "reserved"
     PENDING = "pending"
+    CANCELLED = "cancelled"
 
 
 class LimitExceeded(Exception):
@@ -56,8 +57,8 @@ class Session:
         if dataset is None:
             raise ValueError()
 
-        # отменённые заявки (по ТЗ статуса «отменена» нет) не участвуют
-        # в распределении до новой загрузки набора
+        # отменённые заявки не участвуют в распределении до новой загрузки
+        # набора; они также не считаются ожидающими и не получают дефицит
         excluded = frozenset(excluded) | self._cancelled
 
         free: dict[str, int] = dict(dataset["stock"])
@@ -71,10 +72,9 @@ class Session:
         for request in sorted(dataset["requests"], key=sort_key):
             request_id = request["id"]
             items = request["items"]
-            if (
-                request_id not in excluded
-                and all(free[code] >= qty for code, qty in items.items())
-            ):
+            if request_id in excluded:
+                continue
+            if all(free[code] >= qty for code, qty in items.items()):
                 for code, qty in items.items():
                     free[code] -= qty
                 reserved[request_id] = dict(items)
@@ -192,10 +192,17 @@ class Session:
 
             payload: list[dict] = []
             reserved_count = 0
+            cancelled_count = 0
             for request in sorted(self._dataset["requests"], key=sort_key):
                 request_id = request["id"]
-                status = Status.RESERVED if request_id in self._reserved else Status.PENDING
-                reserved_count += status is Status.RESERVED
+                if request_id in self._cancelled:
+                    status = Status.CANCELLED
+                    cancelled_count += 1
+                elif request_id in self._reserved:
+                    status = Status.RESERVED
+                    reserved_count += 1
+                else:
+                    status = Status.PENDING
                 payload.append(
                     {
                         "id": request_id,
@@ -214,7 +221,8 @@ class Session:
                 "summary": {
                     "total": len(payload),
                     "reserved": reserved_count,
-                    "pending": len(payload) - reserved_count,
+                    "pending": len(payload) - reserved_count - cancelled_count,
+                    "cancelled": cancelled_count,
                 },
             }
 

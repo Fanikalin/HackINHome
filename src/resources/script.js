@@ -14,8 +14,8 @@ const API = {
 const state = {
     view: null,           // последний ответ сервера {stock, requests, free_stock, summary}
     sort: 'priority-asc', // порядок обработки: приоритет 1 раньше 2 и 3
-    filterView: 'all',    // all | reserved | pending
-    filters: { reserved: true, pending: true },
+    filterView: 'all',    // all | reserved | pending | cancelled
+    filters: { reserved: true, pending: true, cancelled: true },
     messages: null,       // каталог сообщений об ошибках с сервера
     draftItems: new Map(), // позиции новой заявки: код -> количество
     confirmUnknown: false, // первый ✓ по неизвестным ресурсам уже сделан
@@ -45,6 +45,7 @@ const SORTS = {
 const STATUS_LABELS = {
     reserved: 'В резерве',
     pending: 'Ожидает',
+    cancelled: 'Отменена',
 };
 
 // приоритет словами: 1 — высокий, 2 — средний, 3 и ниже — низкий
@@ -112,6 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const filterCounts = {
         reserved: document.getElementById('count-reserved'),
         pending: document.getElementById('count-pending'),
+        cancelled: document.getElementById('count-cancelled'),
     };
 
     // --- Тема: кнопка-иконка, выбор живёт в localStorage и ставится до отрисовки ---
@@ -287,10 +289,14 @@ document.addEventListener('DOMContentLoaded', () => {
     function lineSegments(request) {
         const entries = Object.entries(request.items);
         if (!entries.length) {
-            return [{ code: null, qty: 1, state: request.status === 'pending' ? 'short' : 'ok' }];
+            const segState = request.status === 'cancelled'
+                ? 'cancelled'
+                : request.status === 'pending' ? 'short' : 'ok';
+            return [{ code: null, qty: 1, state: segState }];
         }
         return entries.map(([code, qty]) => {
             if (request.status === 'reserved') return { code, qty, state: 'ok' };
+            if (request.status === 'cancelled') return { code, qty, state: 'cancelled' };
             const short = (request.deficit && request.deficit[code]) || 0;
             return { code, qty, short, state: short > 0 ? 'short' : 'ok' };
         });
@@ -331,7 +337,7 @@ document.addEventListener('DOMContentLoaded', () => {
         visible.forEach((request, index) => {
             const prio = priorityMeta(request.priority);
             const row = document.createElement('div');
-            row.className = 'row request-row';
+            row.className = `row request-row status-${request.status}`;
             row.tabIndex = 0;
             // group, а не button: внутри живёт кнопка отмены резерва
             row.setAttribute('role', 'group');
@@ -599,6 +605,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ['Всего', summary.total, ''],
             ['В резерве', summary.reserved, 'reserved'],
             ['Ожидают', summary.pending, 'pending'],
+            ['Отменены', summary.cancelled ?? 0, 'cancelled'],
         ];
         for (const [label, value, kind] of cells) {
             const cell = document.createElement('div');
@@ -624,12 +631,12 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.classList.toggle('active', btn.dataset.view === state.filterView);
             btn.setAttribute('aria-pressed', String(btn.dataset.view === state.filterView));
         });
-        const counts = { reserved: 0, pending: 0 };
+        const counts = { reserved: 0, pending: 0, cancelled: 0 };
         for (const request of (state.view && state.view.requests) || []) {
-            counts[request.status] += 1;
+            if (counts[request.status] !== undefined) counts[request.status] += 1;
         }
         for (const [status, el] of Object.entries(filterCounts)) {
-            el.textContent = state.view ? counts[status] : '';
+            if (el) el.textContent = state.view ? counts[status] : '';
         }
     }
 
@@ -692,9 +699,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const rows = Object.entries(request.items).map(([code, qty]) => {
                 const free = (state.view && state.view.free_stock[code]) ?? 0;
                 const short = (request.deficit && request.deficit[code]) || 0;
-                const statusCell = short > 0
-                    ? `<span class="tt-short">не хватает ${short}</span>`
-                    : '<span class="tt-ok">хватает</span>';
+                const statusCell = request.status === 'cancelled'
+                    ? '<span class="tt-cancelled">резерв отменён</span>'
+                    : short > 0
+                        ? `<span class="tt-short">не хватает ${short}</span>`
+                        : '<span class="tt-ok">хватает</span>';
                 return `<tr><td>${code}</td><td>${qty}</td><td>${free}</td><td>${statusCell}</td></tr>`;
             }).join('');
             parts.push(`
@@ -1101,11 +1110,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // --- Фильтр статусов: сегменты «все / в резерве / ожидают» ---
+    // --- Фильтр статусов: сегменты «все / в резерве / ожидают / отменены» ---
     const FILTER_VIEWS = {
-        all: { reserved: true, pending: true },
-        reserved: { reserved: true, pending: false },
-        pending: { reserved: false, pending: true },
+        all: { reserved: true, pending: true, cancelled: true },
+        reserved: { reserved: true, pending: false, cancelled: false },
+        pending: { reserved: false, pending: true, cancelled: false },
+        cancelled: { reserved: false, pending: false, cancelled: true },
     };
 
     filterSeg.querySelectorAll('.seg-btn').forEach((btn) => {
