@@ -2,8 +2,9 @@ endpoints = {
     "/v1/distribute": "src.api.v1.distribute",
     "/v1/edit": "src.api.v1.edit",
     "/v1/export": "src.api.v1.export",
+    "/v1/messages": "src.api.v1.messages",
+    "/v1/state": "src.api.v1.state",
     "/v1/upload": "src.api.v1.upload",
-    "/v1/messages": "src.api.v1.messages"
 }
 
 

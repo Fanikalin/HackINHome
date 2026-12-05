@@ -1,0 +1,378 @@
+{
+  "stock": {
+    "MAT00": 12,
+    "MAT01": 25,
+    "MAT02": 37,
+    "MAT03": 37,
+    "MAT04": 11,
+    "MAT05": 19,
+    "MAT06": 40,
+    "MAT07": 31,
+    "MAT08": 40,
+    "MAT09": 36,
+    "MAT10": 33,
+    "MAT11": 20
+  },
+  "requests": [
+    {
+      "id": "B001",
+      "priority": 1,
+      "items": {
+        "MAT09": 1
+      }
+    },
+    {
+      "id": "B002",
+      "priority": 4,
+      "items": {
+        "MAT00": 6,
+        "MAT01": 3,
+        "MAT07": 2
+      }
+    },
+    {
+      "id": "B003",
+      "priority": 5,
+      "items": {
+        "MAT04": 6,
+        "MAT05": 1,
+        "MAT06": 6,
+        "MAT10": 3
+      }
+    },
+    {
+      "id": "B004",
+      "priority": 5,
+      "items": {
+        "MAT08": 3
+      }
+    },
+    {
+      "id": "B005",
+      "priority": 3,
+      "items": {
+        "MAT02": 1,
+        "MAT07": 6,
+        "MAT09": 3
+      }
+    },
+    {
+      "id": "B006",
+      "priority": 4,
+      "items": {
+        "MAT01": 5,
+        "MAT06": 5,
+        "MAT07": 4
+      }
+    },
+    {
+      "id": "B007",
+      "priority": 5,
+      "items": {
+        "MAT06": 5
+      }
+    },
+    {
+      "id": "B008",
+      "priority": 5,
+      "items": {
+        "MAT04": 4,
+        "MAT06": 5,
+        "MAT08": 5,
+        "MAT11": 1
+      }
+    },
+    {
+      "id": "B009",
+      "priority": 5,
+      "items": {
+        "MAT00": 4,
+        "MAT01": 4,
+        "MAT02": 2,
+        "MAT03": 4,
+        "MAT08": 2
+      }
+    },
+    {
+      "id": "B010",
+      "priority": 4,
+      "items": {
+        "MAT10": 6
+      }
+    },
+    {
+      "id": "B011",
+      "priority": 4,
+      "items": {
+        "MAT04": 6,
+        "MAT08": 3,
+        "MAT10": 5,
+        "MAT11": 6
+      }
+    },
+    {
+      "id": "B012",
+      "priority": 3,
+      "items": {
+        "MAT03": 3,
+        "MAT06": 1,
+        "MAT07": 1,
+        "MAT09": 2,
+        "MAT11": 6
+      }
+    },
+    {
+      "id": "B013",
+      "priority": 3,
+      "items": {
+        "MAT03": 6,
+        "MAT05": 4,
+        "MAT07": 4,
+        "MAT08": 5,
+        "MAT11": 4
+      }
+    },
+    {
+      "id": "B014",
+      "priority": 3,
+      "items": {
+        "MAT00": 4,
+        "MAT04": 1,
+        "MAT08": 4,
+        "MAT10": 6
+      }
+    },
+    {
+      "id": "B015",
+      "priority": 1,
+      "items": {
+        "MAT02": 6,
+        "MAT04": 3,
+        "MAT06": 4,
+        "MAT07": 3,
+        "MAT10": 1
+      }
+    },
+    {
+      "id": "B016",
+      "priority": 2,
+      "items": {
+        "MAT06": 4,
+        "MAT11": 1
+      }
+    },
+    {
+      "id": "B017",
+      "priority": 4,
+      "items": {
+        "MAT00": 5
+      }
+    },
+    {
+      "id": "B018",
+      "priority": 5,
+      "items": {
+        "MAT01": 1,
+        "MAT03": 5,
+        "MAT09": 3,
+        "MAT10": 6,
+        "MAT11": 6
+      }
+    },
+    {
+      "id": "B019",
+      "priority": 5,
+      "items": {
+        "MAT00": 5,
+        "MAT02": 4,
+        "MAT05": 6
+      }
+    },
+    {
+      "id": "B020",
+      "priority": 4,
+      "items": {
+        "MAT03": 5,
+        "MAT08": 2
+      }
+    },
+    {
+      "id": "B021",
+      "priority": 2,
+      "items": {
+        "MAT01": 2,
+        "MAT04": 5,
+        "MAT06": 3,
+        "MAT08": 5,
+        "MAT11": 4
+      }
+    },
+    {
+      "id": "B022",
+      "priority": 1,
+      "items": {
+        "MAT02": 1,
+        "MAT03": 4,
+        "MAT06": 1,
+        "MAT08": 1
+      }
+    },
+    {
+      "id": "B023",
+      "priority": 1,
+      "items": {
+        "MAT00": 5,
+        "MAT05": 4,
+        "MAT10": 3
+      }
+    },
+    {
+      "id": "B024",
+      "priority": 4,
+      "items": {
+        "MAT01": 4,
+        "MAT05": 5,
+        "MAT07": 5
+      }
+    },
+    {
+      "id": "B025",
+      "priority": 5,
+      "items": {
+        "MAT02": 2,
+        "MAT09": 4
+      }
+    },
+    {
+      "id": "B026",
+      "priority": 5,
+      "items": {
+        "MAT01": 4,
+        "MAT03": 1,
+        "MAT05": 2,
+        "MAT07": 6,
+        "MAT09": 2
+      }
+    },
+    {
+      "id": "B027",
+      "priority": 5,
+      "items": {
+        "MAT10": 1
+      }
+    },
+    {
+      "id": "B028",
+      "priority": 2,
+      "items": {
+        "MAT00": 6,
+        "MAT03": 5,
+        "MAT07": 2,
+        "MAT10": 5
+      }
+    },
+    {
+      "id": "B029",
+      "priority": 2,
+      "items": {
+        "MAT02": 4,
+        "MAT10": 3
+      }
+    },
+    {
+      "id": "B030",
+      "priority": 3,
+      "items": {
+        "MAT01": 2,
+        "MAT06": 3,
+        "MAT08": 2,
+        "MAT10": 3
+      }
+    },
+    {
+      "id": "B031",
+      "priority": 2,
+      "items": {
+        "MAT04": 3,
+        "MAT06": 5,
+        "MAT07": 4,
+        "MAT11": 4
+      }
+    },
+    {
+      "id": "B032",
+      "priority": 5,
+      "items": {
+        "MAT08": 3
+      }
+    },
+    {
+      "id": "B033",
+      "priority": 2,
+      "items": {
+        "MAT03": 1
+      }
+    },
+    {
+      "id": "B034",
+      "priority": 3,
+      "items": {
+        "MAT07": 4
+      }
+    },
+    {
+      "id": "B035",
+      "priority": 3,
+      "items": {
+        "MAT00": 5,
+        "MAT02": 6,
+        "MAT05": 5,
+        "MAT10": 5,
+        "MAT11": 2
+      }
+    },
+    {
+      "id": "B036",
+      "priority": 3,
+      "items": {
+        "MAT09": 5
+      }
+    },
+    {
+      "id": "B037",
+      "priority": 5,
+      "items": {
+        "MAT03": 2,
+        "MAT04": 1,
+        "MAT08": 3,
+        "MAT09": 1,
+        "MAT11": 4
+      }
+    },
+    {
+      "id": "B038",
+      "priority": 1,
+      "items": {
+        "MAT01": 3,
+        "MAT10": 6
+      }
+    },
+    {
+      "id": "B039",
+      "priority": 1,
+      "items": {
+        "MAT10": 5,
+        "MAT11": 3
+      }
+    },
+    {
+      "id": "B040",
+      "priority": 3,
+      "items": {
+        "MAT01": 2,
+        "MAT04": 3,
+        "MAT09": 3
+      }
+    }
+  ]
+}

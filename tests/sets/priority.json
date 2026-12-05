@@ -1,0 +1,35 @@
+{
+  "stock": {
+    "GPU": 6
+  },
+  "requests": [
+    {
+      "id": "R305",
+      "priority": 2,
+      "items": {
+        "GPU": 3
+      }
+    },
+    {
+      "id": "R301",
+      "priority": 2,
+      "items": {
+        "GPU": 3
+      }
+    },
+    {
+      "id": "R303",
+      "priority": 1,
+      "items": {
+        "GPU": 2
+      }
+    },
+    {
+      "id": "R302",
+      "priority": 3,
+      "items": {
+        "GPU": 4
+      }
+    }
+  ]
+}
