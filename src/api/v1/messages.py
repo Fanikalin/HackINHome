@@ -1,11 +1,12 @@
 from src.api import error
 
 MESSAGES = {
-    "not_an_object": "Набор данных должен быть JSON-объектом с ключами 'stock' и 'requests'.",
+    "not_an_object": "Набор данных должен быть JSON-объектом с ключами 'stock' (или 'free_stock') и 'requests'.",
     "missing_key": "Отсутствует обязательный ключ '{key}'.",
     "stock_not_object": "'stock' должен быть объектом «код материала: количество».",
-    "too_many_stock": "Слишком много материалов в 'stock': {count} (максимум 100).",
-    "invalid_stock_code": "Код материала в 'stock' должен быть непустой строкой.",
+    "free_stock_not_object": "'free_stock' должен быть объектом «код материала: количество».",
+    "too_many_stock": "Слишком много материалов в 'stock'/'free_stock': {count} (максимум 100).",
+    "invalid_stock_code": "Код материала в 'stock'/'free_stock' должен быть непустой строкой.",
     "invalid_stock_qty": "Остаток материала '{material}' должен быть целым числом >= 0.",
     "requests_not_list": "'requests' должен быть списком заявок.",
     "too_many_requests": "Слишком много заявок: {count} (максимум 500).",
@@ -23,7 +24,7 @@ MESSAGES = {
     "no_reservation": "У заявки '{request_id}' нет активного резерва — отменять нечего.",
     "not_cancelled": "Заявка '{request_id}' не отменена — восстанавливать нечего.",
     "cannot_restore": "Нельзя восстановить резерв заявки '{request_id}': для неё не хватает материалов.",
-    "no_data": "Не передан набор данных: ожидается JSON-объект с ключами 'stock' и 'requests'.",
+    "no_data": "Не передан набор данных: ожидается JSON-объект с ключами 'stock' (или 'free_stock') и 'requests'.",
     "missing_request_id": "Укажите заявку в поле 'request_id'.",
     "invalid_action": "Неизвестное действие '{action}'.",
     "missing_request": "Не передана заявка в поле 'request'.",

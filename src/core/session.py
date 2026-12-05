@@ -39,6 +39,33 @@ def sort_key(request: dict) -> tuple[int, str]:
     return (request["priority"], request["id"])
 
 
+def merge_stock_fields(data: Any) -> Any:
+    """Объединяет остатки из полей 'stock' и 'free_stock'.
+
+    Оба поля равнозначны; если материал указан в обоих, количества
+    суммируются. В сохранённом наборе остаётся только 'stock'.
+    """
+    if not isinstance(data, dict):
+        return data
+
+    merged: dict[str, int] = {}
+    found = False
+    for field in ("stock", "free_stock"):
+        stock = data.get(field)
+        if not isinstance(stock, dict):
+            continue
+        found = True
+        for code, qty in stock.items():
+            merged[code] = merged.get(code, 0) + qty
+    if not found:
+        return data
+
+    normalized = dict(data)
+    normalized["stock"] = merged
+    normalized.pop("free_stock", None)
+    return normalized
+
+
 def minimum_cover(
     deficit: dict[str, int],
     candidates: list[tuple[str, dict[str, int]]],
@@ -201,7 +228,7 @@ class Session:
 
     def load(self, data: Any) -> dict:
         with self._lock:
-            self._dataset = data
+            self._dataset = merge_stock_fields(data)
             self._cancelled = set()
             self._forced = []
             self.allocate()

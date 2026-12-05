@@ -214,6 +214,71 @@ def test_restore_impossible_when_stock_shrank(client):
     assert response.json()["error"] == "cannot_restore"
 
 
+def test_upload_accepts_free_stock(client):
+    dataset = {
+        "free_stock": {"A": 5},
+        "requests": [{"id": "R1", "priority": 1, "items": {"A": 2}}],
+    }
+    response = post(client, "/api/v1/upload", dataset, "test-free-stock")
+    assert response.status_code == 200
+    data = response.json()
+    assert "error" not in data
+    assert data["stock"] == {"A": 5}
+    assert data["free_stock"] == {"A": 3}
+    assert data["requests"][0]["status"] == "reserved"
+
+
+def test_upload_sums_stock_and_free_stock(client):
+    dataset = {
+        "stock": {"A": 2, "B": 1},
+        "free_stock": {"A": 3, "C": 4},
+        "requests": [{"id": "R1", "priority": 1, "items": {"A": 4}}],
+    }
+    response = post(client, "/api/v1/upload", dataset, "test-both-stocks")
+    assert response.status_code == 200
+    data = response.json()
+    assert "error" not in data
+    assert data["stock"] == {"A": 5, "B": 1, "C": 4}
+    assert data["free_stock"] == {"A": 1, "B": 1, "C": 4}
+    assert data["requests"][0]["reserved"] == {"A": 4}
+
+
+def test_upload_requires_stock_or_free_stock(client):
+    response = post(
+        client,
+        "/api/v1/upload",
+        {"requests": []},
+        "test-no-stock",
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["error"] == "missing_key"
+    assert data["params"]["key"] == "stock или free_stock"
+
+
+def test_upload_rejects_non_object_free_stock(client):
+    response = post(
+        client,
+        "/api/v1/upload",
+        {"free_stock": [], "requests": []},
+        "test-bad-free-stock",
+    )
+    assert response.status_code == 200
+    assert response.json()["error"] == "free_stock_not_object"
+
+
+def test_session_load_merges_stock_fields():
+    sess = session_module.Session()
+    view = sess.load(
+        {
+            "stock": {"A": 1},
+            "free_stock": {"A": 2, "B": 3},
+            "requests": [],
+        }
+    )
+    assert view["stock"] == {"A": 3, "B": 3}
+
+
 def test_minimum_cover_prefers_smaller_plan():
     # Два резерва по 3 и один на 2: минимум — два резерва, а не три.
     assert minimum_cover(

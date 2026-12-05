@@ -11,22 +11,31 @@ from src.core import (
     session,
 )
 
+STOCK_FIELDS = ("stock", "free_stock")
+
+
 def entry(request=None, response=None, body=None) -> dict:
     if not isinstance(body, dict) or not body:
         return error("no_data")
 
-    if "stock" not in body:
-        return error("missing_key", key="stock")
+    stock_fields = [name for name in STOCK_FIELDS if name in body]
+    if not stock_fields:
+        return error("missing_key", key="stock или free_stock")
     if "requests" not in body:
         return error("missing_key", key="requests")
 
-    stock = body["stock"]
     requests = body["requests"]
 
-    if not isinstance(stock, dict):
-        return error("stock_not_object")
-    if len(stock) > MAX_MATERIALS:
-        return error("too_many_stock", count=len(stock))
+    for name in stock_fields:
+        stock = body[name]
+        if not isinstance(stock, dict):
+            return error(
+                "free_stock_not_object"
+                if name == "free_stock"
+                else "stock_not_object"
+            )
+        if len(stock) > MAX_MATERIALS:
+            return error("too_many_stock", count=len(stock))
     if not isinstance(requests, list):
         return error("requests_not_list")
     if len(requests) > MAX_REQUESTS:
@@ -34,17 +43,25 @@ def entry(request=None, response=None, body=None) -> dict:
 
     material_codes = set()
     normalized_stock = {}
-    for code, qty in stock.items():
-        try:
-            material = as_material_code(code)
-        except ValueError:
-            return error("invalid_stock_code")
-        try:
-            quantity = as_stock_qty(qty)
-        except ValueError:
-            return error("invalid_stock_qty", material=code)
-        normalized_stock[material] = quantity
-        material_codes.add(material)
+    # Остатки можно задать полем 'stock', 'free_stock' или обоими сразу.
+    # Одинаковые материалы из разных полей суммируются.
+    for name in stock_fields:
+        for code, qty in body[name].items():
+            try:
+                material = as_material_code(code)
+            except ValueError:
+                return error("invalid_stock_code")
+            try:
+                quantity = as_stock_qty(qty)
+            except ValueError:
+                return error("invalid_stock_qty", material=code)
+            normalized_stock[material] = (
+                normalized_stock.get(material, 0) + quantity
+            )
+            material_codes.add(material)
+
+    if len(normalized_stock) > MAX_MATERIALS:
+        return error("too_many_stock", count=len(normalized_stock))
 
     normalized_requests = []
     seen_ids = set()
