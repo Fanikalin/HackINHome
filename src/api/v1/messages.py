@@ -21,6 +21,8 @@ MESSAGES = {
     "no_dataset": "Набор данных не загружен. Сначала загрузите набор через POST /api/v1/upload.",
     "unknown_request": "Заявка '{request_id}' не найдена в загруженном наборе.",
     "no_reservation": "У заявки '{request_id}' нет активного резерва — отменять нечего.",
+    "not_cancelled": "Заявка '{request_id}' не отменена — восстанавливать нечего.",
+    "cannot_restore": "Нельзя восстановить резерв заявки '{request_id}': для неё не хватает материалов.",
     "no_data": "Не передан набор данных: ожидается JSON-объект с ключами 'stock' и 'requests'.",
     "missing_request_id": "Укажите заявку в поле 'request_id'.",
     "invalid_action": "Неизвестное действие '{action}'.",

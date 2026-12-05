@@ -2,6 +2,7 @@ from src.api import error
 from src.core import (
     MAX_ITEMS_PER_REQUEST,
     LimitExceeded,
+    RestoreImpossible,
     as_material_code,
     as_priority,
     as_request_id,
@@ -114,6 +115,37 @@ def cancel(request_id) -> dict:
         return error("no_reservation", request_id=exc.args[0])
 
 
+def restore_plan(request_id) -> dict:
+    if not request_id:
+        return error("missing_request_id")
+    if not session.has_dataset():
+        return error("no_dataset")
+    try:
+        plan = session.restore_plan(str(request_id))
+    except KeyError as exc:
+        return error("unknown_request", request_id=exc.args[0])
+    except ValueError as exc:
+        return error("not_cancelled", request_id=exc.args[0])
+    except RestoreImpossible as exc:
+        return error("cannot_restore", request_id=exc.request_id)
+    return {"request_id": str(request_id), "cancel": plan}
+
+
+def restore(request_id) -> dict:
+    if not request_id:
+        return error("missing_request_id")
+    if not session.has_dataset():
+        return error("no_dataset")
+    try:
+        return session.restore(str(request_id))
+    except KeyError as exc:
+        return error("unknown_request", request_id=exc.args[0])
+    except ValueError as exc:
+        return error("not_cancelled", request_id=exc.args[0])
+    except RestoreImpossible as exc:
+        return error("cannot_restore", request_id=exc.request_id)
+
+
 def entry(request=None, response=None, body=None) -> dict:
     if not isinstance(body, dict) or not body:
         return error("no_data")
@@ -124,6 +156,10 @@ def entry(request=None, response=None, body=None) -> dict:
         return cancel(body.get("request_id"))
     if action == "cancel":
         return cancel(body.get("request_id"))
+    if action == "restore_plan":
+        return restore_plan(body.get("request_id"))
+    if action == "restore":
+        return restore(body.get("request_id"))
     if action == "add_request":
         return add_request(body.get("request"))
     if action == "add_stock":

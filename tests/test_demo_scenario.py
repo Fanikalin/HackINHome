@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import src  # noqa: E402
+from src.core.session import minimum_cover  # noqa: E402
 
 session_module = importlib.import_module("src.core.session")
 SETS = ROOT / "tests" / "sets"
@@ -81,3 +82,229 @@ def test_demo_after_cancel_r101(client):
     response = post(client, "/api/v1/state", {}, "test-after")
     assert response.status_code == 200
     assert normalize(response.json()) == expected
+
+
+def test_demo_restore_r101(client):
+    response = post(client, "/api/v1/upload", load("demo.json"), "test-restore")
+    assert response.status_code == 200
+    assert "error" not in response.json()
+
+    response = post(client, "/api/v1/edit", {"request_id": "R101"}, "test-restore")
+    assert response.status_code == 200
+    assert response.json()["cancelled"] == "R101"
+
+    # Чтобы вернуть R101, достаточно отменить резерв R102 — он получил
+    # материалы R101 после отмены и имеет тот же приоритет, но больший id.
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore_plan", "request_id": "R101"},
+        "test-restore",
+    )
+    assert response.status_code == 200
+    assert response.json() == {"request_id": "R101", "cancel": ["R102"]}
+
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore", "request_id": "R101"},
+        "test-restore",
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["restored"] == "R101"
+    assert data["cancelled"] == ["R102"]
+
+    by_id = {request["id"]: request for request in data["requests"]}
+    assert by_id["R101"]["status"] == "reserved"
+    assert by_id["R101"]["reserved"] == {"CORD": 2, "ONT": 3}
+    assert by_id["R101"]["deficit"] == {}
+    assert by_id["R102"]["status"] == "cancelled"
+    assert by_id["R102"]["reserved"] == {}
+    assert by_id["R102"]["deficit"] == {}
+    assert data["free_stock"] == {"ADAPTER": 1, "CORD": 2, "ONT": 2}
+    assert data["summary"] == {
+        "total": 4,
+        "reserved": 3,
+        "pending": 0,
+        "cancelled": 1,
+    }
+
+    # Состояние после перезагрузки страницы сохраняет восстановленный резерв.
+    response = post(client, "/api/v1/state", {}, "test-restore")
+    assert response.status_code == 200
+    assert {r["id"]: r["status"] for r in response.json()["requests"]} == {
+        "R103": "reserved",
+        "R101": "reserved",
+        "R102": "cancelled",
+        "R104": "reserved",
+    }
+
+
+def test_restore_without_cancellations(client):
+    dataset = {
+        "stock": {"A": 5},
+        "requests": [{"id": "R1", "priority": 1, "items": {"A": 2}}],
+    }
+    response = post(client, "/api/v1/upload", dataset, "test-restore-free")
+    assert response.status_code == 200
+    response = post(client, "/api/v1/edit", {"request_id": "R1"}, "test-restore-free")
+    assert response.status_code == 200
+
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore_plan", "request_id": "R1"},
+        "test-restore-free",
+    )
+    assert response.status_code == 200
+    assert response.json() == {"request_id": "R1", "cancel": []}
+
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore", "request_id": "R1"},
+        "test-restore-free",
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["restored"] == "R1"
+    assert data["cancelled"] == []
+    assert data["free_stock"] == {"A": 3}
+
+
+def test_restore_impossible_when_stock_shrank(client):
+    dataset = {
+        "stock": {"A": 5},
+        "requests": [{"id": "R1", "priority": 1, "items": {"A": 2}}],
+    }
+    response = post(client, "/api/v1/upload", dataset, "test-restore-impossible")
+    assert response.status_code == 200
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"request_id": "R1"},
+        "test-restore-impossible",
+    )
+    assert response.status_code == 200
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "set_stock", "code": "A", "qty": 1},
+        "test-restore-impossible",
+    )
+    assert response.status_code == 200
+
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore_plan", "request_id": "R1"},
+        "test-restore-impossible",
+    )
+    assert response.status_code == 200
+    assert response.json()["error"] == "cannot_restore"
+
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore", "request_id": "R1"},
+        "test-restore-impossible",
+    )
+    assert response.status_code == 200
+    assert response.json()["error"] == "cannot_restore"
+
+
+def test_minimum_cover_prefers_smaller_plan():
+    # Два резерва по 3 и один на 2: минимум — два резерва, а не три.
+    assert minimum_cover(
+        {"A": 5},
+        [("R1", {"A": 3}), ("R2", {"A": 3}), ("R3", {"A": 2})],
+    ) == ["R1", "R3"]
+
+    # Одинаковый размер: выбираем набор, освобождающий меньше материалов.
+    assert minimum_cover(
+        {"A": 3},
+        [("LOW", {"A": 3, "B": 5}), ("HIGH", {"A": 3})],
+    ) == ["HIGH"]
+
+    assert minimum_cover({"A": 1}, [("R1", {"B": 2})]) is None
+
+
+def test_restore_forced_target_survives_reload(client):
+    dataset = {
+        "stock": {"M0": 7},
+        "requests": [
+            {"id": "R00", "priority": 1, "items": {"M0": 4}},
+            {"id": "R01", "priority": 3, "items": {"M0": 5}},
+            {"id": "R02", "priority": 3, "items": {"M0": 5}},
+            {"id": "R03", "priority": 3, "items": {"M0": 1}},
+            {"id": "R04", "priority": 2, "items": {"M0": 2}},
+            {"id": "R05", "priority": 3, "items": {"M0": 5}},
+            {"id": "R06", "priority": 3, "items": {"M0": 2}},
+            {"id": "R07", "priority": 1, "items": {"M0": 5}},
+            {"id": "R08", "priority": 1, "items": {"M0": 3}},
+            {"id": "R09", "priority": 1, "items": {"M0": 1}},
+        ],
+    }
+    response = post(client, "/api/v1/upload", dataset, "test-restore-forced")
+    assert response.status_code == 200
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"request_id": "R08"},
+        "test-restore-forced",
+    )
+    assert response.status_code == 200
+
+    # R00 сейчас занимает материалы, но после его отмены R07 (более важная
+    # ожидающая заявка) заберёт их себе. Восстановленная R08 должна получить
+    # резерв вне очереди — и сохранить его после перезагрузки.
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore_plan", "request_id": "R08"},
+        "test-restore-forced",
+    )
+    assert response.status_code == 200
+    assert response.json() == {"request_id": "R08", "cancel": ["R00"]}
+
+    response = post(
+        client,
+        "/api/v1/edit",
+        {"action": "restore", "request_id": "R08"},
+        "test-restore-forced",
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["restored"] == "R08"
+    assert data["cancelled"] == ["R00"]
+    by_id = {request["id"]: request for request in data["requests"]}
+    assert by_id["R08"]["status"] == "reserved"
+    assert by_id["R08"]["reserved"] == {"M0": 3}
+    assert by_id["R00"]["status"] == "cancelled"
+    assert by_id["R07"]["status"] == "pending"
+
+    expected = {
+        "R00": "cancelled",
+        "R07": "pending",
+        "R08": "reserved",
+        "R09": "reserved",
+        "R04": "reserved",
+        "R01": "pending",
+        "R02": "pending",
+        "R03": "reserved",
+        "R05": "pending",
+        "R06": "pending",
+    }
+    response = post(client, "/api/v1/state", {}, "test-restore-forced")
+    assert response.status_code == 200
+    assert {r["id"]: r["status"] for r in response.json()["requests"]} == expected
+
+    # Настоящая перезагрузка с диска: forced-резерв должен сохраниться.
+    saved = json.loads(
+        Path(session_module.store._path).read_text(encoding="utf-8")
+    )
+    assert saved["test-restore-forced"]["forced"] == ["R08"]
+    reloaded = session_module.SessionStore(session_module.store._path)
+    view = reloaded.get("test-restore-forced").view()
+    assert {r["id"]: r["status"] for r in view["requests"]} == expected

@@ -161,6 +161,15 @@ button {
 
 .btn-ghost:hover { background-color: var(--bg-hover); }
 
+.btn-danger {
+    background-color: var(--error-soft);
+    border-color: var(--error-border);
+    color: var(--error);
+    font-weight: 700;
+}
+
+.btn-danger:hover { border-color: var(--error); }
+
 .icon-btn {
     position: relative;
     display: inline-flex;
@@ -394,7 +403,7 @@ main {
    поэтому линия всегда на одном уровне и одной длины, независимо от статуса */
 .row.request-row {
     display: grid;
-    grid-template-columns: 64px minmax(160px, 1fr) 100px 92px 158px;
+    grid-template-columns: 64px minmax(160px, 1fr) 100px 92px 188px;
     align-items: center;
     column-gap: 14px;
     row-gap: 4px;
@@ -520,7 +529,7 @@ main {
     box-shadow: inset 0 0 0 1px var(--error-border);
 }
 
-/* единственная кнопка отмены резерва */
+/* кнопка действия в строке: отмена или восстановление резерва */
 .row-cancel {
     justify-self: end;
     display: inline-flex;
@@ -540,6 +549,17 @@ main {
 
 .row-cancel:hover {
     background-color: var(--accent-soft);
+}
+
+/* восстановление отменённого резерва: заметная кнопка на красной строке */
+.row-restore {
+    background-color: var(--bg-surface);
+    border-color: var(--border-color);
+}
+
+.row-restore:hover {
+    background-color: var(--accent-soft);
+    border-color: var(--accent);
 }
 
 .row-cancel-short { display: none; }
@@ -975,6 +995,57 @@ input[type="number"]::-webkit-inner-spin-button {
     to { opacity: 1; transform: translate(-50%, 0); }
 }
 
+/* --- Модальное подтверждение --- */
+body.modal-open { overflow: hidden; }
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(16, 24, 40, 0.55);
+    backdrop-filter: blur(2px);
+}
+
+.modal-card {
+    width: min(420px, 100%);
+    padding: 20px;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-light);
+    border-radius: 16px;
+    box-shadow: var(--shadow-pop);
+    animation: modal-in 0.18s ease both;
+}
+
+.modal-title {
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 700;
+}
+
+.modal-message {
+    margin-top: 8px;
+    color: var(--text-muted);
+    font-size: 14px;
+    line-height: 20px;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 18px;
+}
+
+@keyframes modal-in {
+    from { opacity: 0; transform: translateY(6px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+}
+
 /* --- Оверлей drag & drop --- */
 #dropzone {
     position: fixed;
@@ -1032,6 +1103,9 @@ input[type="number"]::-webkit-inner-spin-button {
     .seg-btn { padding: 0 8px; }
 
     .summary { grid-template-columns: repeat(2, 1fr); }
+
+    .modal-actions { flex-direction: column-reverse; }
+    .modal-actions .btn { width: 100%; justify-content: center; }
 
     .row-meter { width: 64px; }
 

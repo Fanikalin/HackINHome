@@ -115,6 +115,9 @@ document.addEventListener('DOMContentLoaded', () => {
         pending: document.getElementById('count-pending'),
         cancelled: document.getElementById('count-cancelled'),
     };
+    const cancelConfirmModal = document.getElementById('cancel-confirm-modal');
+    const restoreConfirmModal = document.getElementById('restore-confirm-modal');
+    let activeConfirm = null; // { modal, resolve, returnFocus }
 
     // --- Тема: кнопка-иконка, выбор живёт в localStorage и ставится до отрисовки ---
     const themeToggle = document.getElementById('theme-toggle');
@@ -189,6 +192,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape') return;
+        if (activeConfirm) {
+            e.preventDefault();
+            closeConfirm(false);
+            return;
+        }
         if (sortMenu.classList.contains('show')) {
             closeSortMenu();
             sortBtn.focus();
@@ -372,7 +380,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             row.append(id, line, priority, status);
 
-            // отмена резерва — единственная кнопка отмены, прямо в строке
+            // действие в строке: отмена активного резерва или восстановление
             if (request.status === 'reserved') {
                 const cancel = document.createElement('button');
                 cancel.type = 'button';
@@ -384,6 +392,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     onCardAction(request);
                 });
                 row.appendChild(cancel);
+            } else if (request.status === 'cancelled') {
+                const restore = document.createElement('button');
+                restore.type = 'button';
+                restore.className = 'row-cancel row-restore';
+                restore.title = `Восстановить резерв заявки ${request.id}`;
+                restore.innerHTML = `${icon('undo')}<span class="row-cancel-full">Восстановить резерв</span><span class="row-cancel-short">Вернуть</span>`;
+                restore.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    onRestore(request);
+                });
+                row.appendChild(restore);
             }
 
             // дефицит ожидающей заявки виден сразу: коды и количества
@@ -851,8 +870,73 @@ document.addEventListener('DOMContentLoaded', () => {
         showStatus('Экспорт выполнен: dataset.json', 'success');
     });
 
+    function openConfirm(modal, { message } = {}) {
+        if (!modal) return Promise.resolve(true);
+        if (activeConfirm) return Promise.resolve(false);
+        closeSortMenu();
+        closePinned();
+        return new Promise((resolve) => {
+            activeConfirm = { modal, resolve, returnFocus: document.activeElement };
+            if (message !== undefined) {
+                const messageEl = modal.querySelector('[data-confirm-message]');
+                if (messageEl) messageEl.textContent = message;
+            }
+            modal.classList.remove('hidden');
+            modal.setAttribute('aria-hidden', 'false');
+            document.body.classList.add('modal-open');
+            modal.querySelector('[data-confirm-cancel]')?.focus();
+        });
+    }
+
+    function closeConfirm(confirmed) {
+        if (!activeConfirm) return;
+        const { modal, resolve, returnFocus } = activeConfirm;
+        activeConfirm = null;
+        modal.classList.add('hidden');
+        modal.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('modal-open');
+        if (resolve) resolve(confirmed);
+        if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+    }
+
+    function wireConfirmModal(modal) {
+        if (!modal) return;
+        modal.querySelector('[data-confirm-cancel]')?.addEventListener(
+            'click',
+            () => closeConfirm(false),
+        );
+        modal.querySelector('[data-confirm-ok]')?.addEventListener(
+            'click',
+            () => closeConfirm(true),
+        );
+        modal.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (e.target === modal) closeConfirm(false);
+        });
+        modal.addEventListener('keydown', (e) => {
+            if (e.key !== 'Tab') return;
+            const focusable = [...modal.querySelectorAll('button:not([disabled])')];
+            if (!focusable.length) return;
+            const index = focusable.indexOf(document.activeElement);
+            if (e.shiftKey) {
+                if (index <= 0) {
+                    e.preventDefault();
+                    focusable[focusable.length - 1].focus();
+                }
+            } else if (index === -1 || index === focusable.length - 1) {
+                e.preventDefault();
+                focusable[0].focus();
+            }
+        });
+    }
+
+    wireConfirmModal(cancelConfirmModal);
+    wireConfirmModal(restoreConfirmModal);
+
     async function onCardAction(request) {
         if (request.status !== 'reserved') return;
+        const confirmed = await openConfirm(cancelConfirmModal);
+        if (!confirmed) return;
         const before = new Set(
             ((state.view && state.view.requests) || [])
                 .filter((r) => r.status === 'reserved')
@@ -869,6 +953,37 @@ document.addEventListener('DOMContentLoaded', () => {
             .map((r) => r.id);
         let text = `Резерв заявки ${request.id} отменён.`;
         if (gained.length) text += ` Резерв получили: ${gained.join(', ')}.`;
+        await applyView(view, text);
+    }
+
+    async function onRestore(request) {
+        if (request.status !== 'cancelled') return;
+        const plan = await api(API.edit, {
+            action: 'restore_plan',
+            request_id: request.id,
+        });
+        if (plan && plan.error) {
+            await showServerError(plan);
+            return;
+        }
+        const cancelIds = Array.isArray(plan && plan.cancel) ? plan.cancel : [];
+        const message = cancelIds.length
+            ? `Для восстановления резерва придётся отменить ${cancelIds.join(', ')}`
+            : 'Для восстановления резерва не потребуется отменять другие резервы';
+        const confirmed = await openConfirm(restoreConfirmModal, { message });
+        if (!confirmed) return;
+
+        const view = await api(API.edit, {
+            action: 'restore',
+            request_id: request.id,
+        });
+        if (view && view.error) {
+            await showServerError(view);
+            return;
+        }
+        const cancelled = Array.isArray(view.cancelled) ? view.cancelled : [];
+        let text = `Резерв заявки ${request.id} восстановлен.`;
+        if (cancelled.length) text += ` Отменены резервы: ${cancelled.join(', ')}.`;
         await applyView(view, text);
     }
 

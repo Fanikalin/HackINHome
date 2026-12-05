@@ -15,7 +15,7 @@
             if (dark) document.documentElement.setAttribute('data-theme', 'dark');
         })();
     </script>
-    <link rel="stylesheet" href="index.css?v=16">
+    <link rel="stylesheet" href="index.css?v=19">
 </head>
 <body>
 
@@ -164,6 +164,34 @@
     <!-- Табличка заявки: тултип / закрепление по клику -->
     <div id="tooltip" role="tooltip" aria-hidden="true"></div>
 
+    <!-- Подтверждение отмены резерва -->
+    <div class="modal-backdrop hidden" id="cancel-confirm-modal" role="dialog" aria-modal="true"
+         aria-labelledby="cancel-confirm-title" aria-describedby="cancel-confirm-message" aria-hidden="true">
+        <div class="modal-card">
+            <h3 class="modal-title" id="cancel-confirm-title">Вы уверены, что хотите отменить резерв?</h3>
+            <p class="modal-message" id="cancel-confirm-message" data-confirm-message>
+                Вы сможете восстановить отменённый резерв до конца сессии
+            </p>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" id="cancel-confirm-no" data-confirm-cancel>Не отменять</button>
+                <button type="button" class="btn btn-danger" id="cancel-confirm-yes" data-confirm-ok>Подтвердить отмену</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Подтверждение восстановления резерва -->
+    <div class="modal-backdrop hidden" id="restore-confirm-modal" role="dialog" aria-modal="true"
+         aria-labelledby="restore-confirm-title" aria-describedby="restore-confirm-message" aria-hidden="true">
+        <div class="modal-card">
+            <h3 class="modal-title" id="restore-confirm-title">Вы уверены, что хотите восстановить резерв?</h3>
+            <p class="modal-message" id="restore-confirm-message" data-confirm-message></p>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-ghost" data-confirm-cancel>Не восстанавливать</button>
+                <button type="button" class="btn btn-accent" data-confirm-ok>Подтвердить восстановление</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Оверлей drag & drop импорта -->
     <div id="dropzone" class="hidden" aria-hidden="true">
         <div class="dropzone-card">
@@ -186,6 +214,6 @@
         });
     </script>
 
-    <script src="script.js?v=16"></script>
+    <script src="script.js?v=19"></script>
 </body>
 </html>

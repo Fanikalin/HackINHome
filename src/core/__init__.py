@@ -1,5 +1,6 @@
 from .session import (
     LimitExceeded,
+    RestoreImpossible,
     Session,
     SessionProxy,
     Status,
