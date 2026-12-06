@@ -42,14 +42,19 @@ const SORT_SHORT = {
 
 const deficitSum = (r) => Object.values(r.deficit || {}).reduce((a, b) => a + b, 0);
 
+// id «по-человечески»: числа внутри строки сравниваются как числа,
+// поэтому R9 стоит раньше R10, а не после (лексически «R10» < «R9»)
+const ID_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const idCompare = (a, b) => ID_COLLATOR.compare(a.id, b.id);
+
 const SORTS = {
-    'id-asc': (a, b) => a.id.localeCompare(b.id),
-    'id-desc': (a, b) => b.id.localeCompare(a.id),
-    'priority-desc': (a, b) => b.priority - a.priority || a.id.localeCompare(b.id),
-    'priority-asc': (a, b) => a.priority - b.priority || a.id.localeCompare(b.id),
-    'deficit-desc': (a, b) => deficitSum(b) - deficitSum(a) || a.priority - b.priority || a.id.localeCompare(b.id),
+    'id-asc': (a, b) => idCompare(a, b),
+    'id-desc': (a, b) => idCompare(b, a),
+    'priority-desc': (a, b) => b.priority - a.priority || idCompare(a, b),
+    'priority-asc': (a, b) => a.priority - b.priority || idCompare(a, b),
+    'deficit-desc': (a, b) => deficitSum(b) - deficitSum(a) || a.priority - b.priority || idCompare(a, b),
     'pending-first': (a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1)
-        || a.priority - b.priority || a.id.localeCompare(b.id),
+        || a.priority - b.priority || idCompare(a, b),
 };
 
 const STATUS_LABELS = {
@@ -726,25 +731,30 @@ document.addEventListener('DOMContentLoaded', () => {
         await applyView(view);
     }
 
+    // возвращает true, если склад удалён; false — при ошибке, когда
+    // редактор остаётся открытым и должен остаться рабочим
     async function deleteWarehouse(name) {
         const view = await api(API.edit, { action: 'delete_warehouse', warehouse: name });
         if (view && view.error) {
             await whErrorMessage(view);
-            return;
+            return false;
         }
         state.whSelected = state.whSelected.filter((w) => w !== name);
         state.whRows = state.whRows.filter((r) => r.warehouse !== name);
         state.whEditWarehouse = null;
         await applyView(view, `Склад ${name} удалён.`);
+        return true;
     }
 
+    // возвращает true, когда правка завершена (успех или выход без
+    // изменений); false — при ошибке, когда редактор остаётся открытым
     async function renameWarehouse(name, newName) {
         const target = newName.trim();
         if (!target || target === name) {
             // без изменений — просто выйти из режима правки
             state.whEditWarehouse = null;
             render();
-            return;
+            return true;
         }
         const view = await api(API.edit, {
             action: 'rename_warehouse',
@@ -753,7 +763,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (view && view.error) {
             await whErrorMessage(view);
-            return;
+            return false;
         }
         // фильтр продолжает работать по новому имени склада
         state.whSelected = state.whSelected.map(
@@ -762,6 +772,7 @@ document.addEventListener('DOMContentLoaded', () => {
             (r) => (r.warehouse === name ? { warehouse: target, code: r.code } : r));
         state.whEditWarehouse = null;
         await applyView(view);
+        return true;
     }
 
     async function submitWarehouseStock(warehouse, codeInput, qtyInput, existingCode) {
@@ -945,10 +956,13 @@ document.addEventListener('DOMContentLoaded', () => {
         qtyInput.title = '0 — удалить ресурс со склада';
         qtyInput.setAttribute('aria-label', `Количество ${code} на складе ${warehouseDisplayName(name)}`);
         let closed = false;
-        const applyEdit = () => {
+        const applyEdit = async () => {
             if (closed) return;
             closed = true;
-            submitWarehouseStock(name, codeInput, qtyInput, code);
+            const ok = await submitWarehouseStock(name, codeInput, qtyInput, code);
+            // ошибка валидации или сервера редактор не закрывает:
+            // Enter, Escape, ведро и клик мимо продолжают работать
+            if (!ok) closed = false;
         };
         const trash = document.createElement('button');
         trash.type = 'button';
@@ -973,6 +987,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (view && view.error) {
                 await whErrorMessage(view);
+                // редактор остаётся открытым и живым: можно повторить
+                closed = false;
                 return;
             }
             state.whEdit = null;
@@ -994,17 +1010,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     render();
                 }
             });
-        });
-        // потеря фокуса применяет правку; клик по ведру — удаление
-        codeInput.addEventListener('blur', () => {
-            setTimeout(() => {
-                if (!closed && document.activeElement !== trash) applyEdit();
-            }, 0);
-        });
-        qtyInput.addEventListener('blur', () => {
-            setTimeout(() => {
-                if (!closed && document.activeElement !== trash) applyEdit();
-            }, 0);
+            // потеря фокуса применяет правку; фокус перескочил на соседнее
+            // поле или на ведро — уходом не считается (ведро удаляет само,
+            // соседнее поле применит правку своим blur)
+            input.addEventListener('blur', () => {
+                setTimeout(() => {
+                    if (closed) return;
+                    const el = document.activeElement;
+                    if (el === codeInput || el === qtyInput || el === trash) return;
+                    applyEdit();
+                }, 0);
+            });
         });
         row.append(codeInput, qtyInput, trash);
         card.appendChild(row);
@@ -1037,14 +1053,16 @@ document.addEventListener('DOMContentLoaded', () => {
             state.whForm = null;
             render();
         };
-        const submitOrFinish = () => {
+        const submitOrFinish = async () => {
             if (closed) return;
             const code = codeInput.value.trim();
             const qty = qtyInput.value.trim();
             // достаточно полей — применяем; иначе отмена без изменений
             if (!code || !/^\d+$/.test(qty)) { finish(); return; }
             closed = true;
-            submitWarehouseStock(warehouse, codeInput, qtyInput, null);
+            const ok = await submitWarehouseStock(warehouse, codeInput, qtyInput, null);
+            // ошибка сервера (например, занятый код) оставляет форму живой
+            if (!ok) closed = false;
         };
         [codeInput, qtyInput].forEach((input) => {
             input.addEventListener('click', (e) => e.stopPropagation());
@@ -1108,10 +1126,13 @@ document.addEventListener('DOMContentLoaded', () => {
             // применение: Enter или потеря фокуса; ведро удаляет склад
             // без переименования
             let closed = false;
-            const applyRename = () => {
+            const applyRename = async () => {
                 if (closed) return;
                 closed = true;
-                renameWarehouse(name, nameInput.value);
+                const ok = await renameWarehouse(name, nameInput.value);
+                // ошибка (например, имя занято) не закрывает редактор:
+                // можно исправить имя и повторить, Escape и ведро работают
+                if (!ok) closed = false;
             };
             const trash = document.createElement('button');
             trash.type = 'button';
@@ -1119,11 +1140,12 @@ document.addEventListener('DOMContentLoaded', () => {
             trash.title = `Удалить склад ${displayName}`;
             trash.setAttribute('aria-label', `Удалить склад ${displayName}`);
             trash.innerHTML = icon('trash');
-            trash.addEventListener('click', (e) => {
+            trash.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 if (closed) return;
                 closed = true;
-                deleteWarehouse(name);
+                const ok = await deleteWarehouse(name);
+                if (!ok) closed = false;
             });
             nameInput.addEventListener('click', (e) => e.stopPropagation());
             nameInput.addEventListener('input', () => nameInput.classList.remove('invalid'));

@@ -10,7 +10,6 @@ from src.core import (
     as_request_id,
     as_request_qty,
     as_stock_qty,
-    as_transfer_cost,
     session,
 )
 
@@ -98,63 +97,6 @@ def normalize_warehouses(body, material_codes: set):
             return None, error(failure_code, warehouse=warehouse)
         normalized[warehouse] = {"priority": priority, "stock": items}
         material_codes.update(items)
-
-    return dict(sorted(normalized.items())), None
-
-
-def normalize_transfer_cost(body, warehouses: dict):
-    """Необязательное поле transfer_cost: за единицу или матрица склад-склад.
-
-    Плоский вариант: {"A": 2}. Матрица: {"A": {"MAIN": 2, "B": 3}} —
-    ключ MAIN означает перевозку на основной склад. Возвращает
-    (стоимости, текст ошибки).
-    """
-    raw = body.get("transfer_cost")
-    if raw is None:
-        return {}, None
-    if not isinstance(raw, dict):
-        return None, error("transfer_cost_not_object")
-
-    normalized = {}
-    for name, value in raw.items():
-        try:
-            source = as_material_code(name)
-        except ValueError:
-            return None, error("invalid_transfer_cost", warehouse=name)
-        if source not in warehouses:
-            return None, error(
-                "unknown_warehouse_in_cost", warehouse=source
-            )
-        if isinstance(value, dict):
-            row = {}
-            for target, cost in value.items():
-                try:
-                    target_name = as_material_code(target)
-                except ValueError:
-                    return None, error("invalid_transfer_cost", warehouse=source)
-                if (
-                    target_name != MAIN_WAREHOUSE
-                    and target_name not in warehouses
-                ):
-                    return None, error(
-                        "unknown_warehouse_in_cost",
-                        warehouse=source,
-                        target=target_name,
-                    )
-                try:
-                    row[target_name] = as_transfer_cost(cost)
-                except ValueError:
-                    return None, error(
-                        "invalid_transfer_cost",
-                        warehouse=source,
-                        target=target_name,
-                    )
-            normalized[source] = dict(sorted(row.items()))
-        else:
-            try:
-                normalized[source] = as_transfer_cost(value)
-            except ValueError:
-                return None, error("invalid_transfer_cost", warehouse=source)
 
     return dict(sorted(normalized.items())), None
 
@@ -265,18 +207,11 @@ def entry(request=None, response=None, body=None) -> dict:
     if len(material_codes) > MAX_MATERIALS:
         return error("too_many_materials", count=len(material_codes))
 
-    # матрица перевозок и стоимости проверяются против нормализованных складов
-    transfer_cost, failure = normalize_transfer_cost(body, warehouses)
-    if failure is not None:
-        return failure
-
     dataset = {
         "stock": dict(normalized_stock),
         "requests": normalized_requests,
     }
     if warehouses:
         dataset["warehouses"] = warehouses
-    if transfer_cost:
-        dataset["transfer_cost"] = transfer_cost
 
     return session.load(dataset)

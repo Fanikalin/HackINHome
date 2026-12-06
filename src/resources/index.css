@@ -512,20 +512,6 @@ main {
     pointer-events: none;
 }
 
-.row-meter {
-    height: 6px;
-    width: 96px;
-    border-radius: 3px;
-    background-color: var(--bg-track);
-    overflow: hidden;
-}
-
-.row-meter span {
-    display: block;
-    height: 100%;
-    border-radius: 3px;
-    background-color: var(--brand);
-}
 
 /* приоритет: цветная точка + слово; оранжевый — высокий, Light Blue — средний */
 .row-priority {
@@ -1414,8 +1400,6 @@ input[type="number"]::-webkit-inner-spin-button {
     .row-cancel { padding: 5px 8px; font-size: 12px; }
 
     .seg-btn { padding: 0 8px; }
-
-    .row-meter { width: 64px; }
 
     #stock-list .row { grid-template-columns: minmax(0, 1fr) auto auto 64px; }
 

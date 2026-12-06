@@ -14,10 +14,6 @@
       "ONT": 4
     }
   },
-  "transfer_cost": {
-    "ALPHA": 3,
-    "BETA": 1
-  },
   "requests": [
     {
       "id": "R601",

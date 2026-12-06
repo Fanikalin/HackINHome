@@ -1,4 +1,4 @@
-"""Межскладской режим: warehouses, transfer_cost, план перемещений.
+"""Межскладской режим: warehouses, план перемещений.
 
 Ключевые гарантии:
 - без warehouses (или с пустым словарём) поведение и экспорт байт-в-байт
@@ -103,7 +103,6 @@ def test_missing_or_empty_warehouses_keeps_result(client, name):
 
     with_empty = dict(dataset)
     with_empty["warehouses"] = {}
-    with_empty["transfer_cost"] = {}
     upload(client, with_empty, f"wh-empty-{name}")
     export_empty = post(client, "/api/v1/export", {}, f"wh-empty-{name}")
 
@@ -159,7 +158,6 @@ def test_cover_deficit_from_warehouses(client):
         "stock": {"CORD": 2},
         "requests": [{"id": "R1", "priority": 1, "items": {"CORD": 5}}],
         "warehouses": {"A": {"CORD": 2}, "B": {"CORD": 4}},
-        "transfer_cost": {"A": 1, "B": 2},
     }
     view = upload(client, dataset, "wh-cover")
     by_id = {request["id"]: request for request in view["requests"]}
@@ -176,20 +174,18 @@ def test_cover_deficit_from_warehouses(client):
         "B": {"stock": {"CORD": 4}, "priority": 1, "enabled": True},
     }
     assert view["stock_totals"] == {"CORD": 8}
-    assert view["transfer_costs"] == {"A": 1, "B": 2}
     assert view["transfers"] == [
-        {"from": "A", "to": "MAIN", "items": {"CORD": 2}, "cost": 2},
-        {"from": "B", "to": "MAIN", "items": {"CORD": 1}, "cost": 2},
+        {"from": "A", "to": "MAIN", "items": {"CORD": 2}},
+        {"from": "B", "to": "MAIN", "items": {"CORD": 1}},
     ]
-    assert view["transfer_cost_total"] == 4
     assert_conservation(view)
 
 
 def test_warehouses_set_scenario(client):
     """Сценарий набора tests/sets/warehouses.json — все ветки режима.
 
-    R601 — хватает основного склада; R602 — добор с более дешёвого BETA;
-    R603 — BETA дешевле ALPHA, несмотря на алфавитный порядок имён;
+    R601 — хватает основного склада; R602 — добор с ALPHA (при равном
+    приоритете решает имя); R603 — продолжение добора с ALPHA и BETA;
     R604 — материал есть только на другом складе; R605 — не хватает даже
     с учётом всех складов: pending с дефицитом, материалы не распыляются.
     """
@@ -208,8 +204,8 @@ def test_warehouses_set_scenario(client):
         "ONT": {"MAIN": 1},
     }
     assert by_id["R602"]["sources"] == {
-        "CORD": {"MAIN": 1, "BETA": 2},
-        "ONT": {"MAIN": 1, "BETA": 1},
+        "CORD": {"MAIN": 1, "ALPHA": 2},
+        "ONT": {"MAIN": 1, "ALPHA": 1},
     }
     assert by_id["R603"]["sources"] == {
         "CORD": {"BETA": 1},
@@ -221,15 +217,14 @@ def test_warehouses_set_scenario(client):
 
     assert view["free_stock"] == {"CORD": 0, "ONT": 0, "BOLT": 0}
     assert view["warehouse_free"] == {
-        "ALPHA": {"CORD": 2, "ONT": 1, "BOLT": 1},
-        "BETA": {"CORD": 0, "ONT": 2},
+        "ALPHA": {"CORD": 0, "ONT": 0, "BOLT": 1},
+        "BETA": {"CORD": 2, "ONT": 3},
     }
     assert view["stock_totals"] == {"CORD": 9, "ONT": 7, "BOLT": 3}
     assert view["transfers"] == [
-        {"from": "ALPHA", "to": "MAIN", "items": {"BOLT": 2}, "cost": 6},
-        {"from": "BETA", "to": "MAIN", "items": {"CORD": 3, "ONT": 2}, "cost": 5},
+        {"from": "ALPHA", "to": "MAIN", "items": {"BOLT": 2, "CORD": 2, "ONT": 1}},
+        {"from": "BETA", "to": "MAIN", "items": {"CORD": 1, "ONT": 1}},
     ]
-    assert view["transfer_cost_total"] == 11
     assert_conservation(view)
 
     export = post(client, "/api/v1/export", {}, "wh-set")
@@ -269,9 +264,8 @@ def test_transfers_aggregate_across_requests(client):
     assert by_id["R2"]["sources"] == {"CORD": {"A": 2}}
     # перемещения обоих заявок сходятся в один план по складу A
     assert view["transfers"] == [
-        {"from": "A", "to": "MAIN", "items": {"CORD": 3}, "cost": 3},
+        {"from": "A", "to": "MAIN", "items": {"CORD": 3}},
     ]
-    assert view["transfer_cost_total"] == 3
     assert_conservation(view)
 
 
@@ -280,75 +274,8 @@ def test_transfers_aggregate_across_requests(client):
 # ---------------------------------------------------------------------------
 
 
-def test_cheaper_warehouse_is_chosen(client):
-    dataset = {
-        "stock": {"CORD": 0},
-        "requests": [{"id": "R1", "priority": 1, "items": {"CORD": 2}}],
-        "warehouses": {"EXPENSIVE": {"CORD": 5}, "CHEAP": {"CORD": 5}},
-        "transfer_cost": {"EXPENSIVE": 5, "CHEAP": 1},
-    }
-    view = upload(client, dataset, "wh-cheap")
-    by_id = {request["id"]: request for request in view["requests"]}
-    assert by_id["R1"]["sources"] == {"CORD": {"CHEAP": 2}}
-    assert view["transfers"] == [
-        {"from": "CHEAP", "to": "MAIN", "items": {"CORD": 2}, "cost": 2},
-    ]
-    assert view["warehouse_free"] == {
-        "CHEAP": {"CORD": 3},
-        "EXPENSIVE": {"CORD": 5},
-    }
 
 
-def test_transfer_cost_matrix_uses_main_target(client):
-    dataset = {
-        "stock": {"CORD": 0},
-        "requests": [{"id": "R1", "priority": 1, "items": {"CORD": 2}}],
-        "warehouses": {"EXPENSIVE": {"CORD": 5}, "CHEAP": {"CORD": 5}},
-        # матрица склад-склад: перевозки на основной склад — ключ MAIN
-        "transfer_cost": {
-            "EXPENSIVE": {"MAIN": 5, "CHEAP": 1},
-            "CHEAP": {"MAIN": 1, "EXPENSIVE": 9},
-        },
-    }
-    view = upload(client, dataset, "wh-matrix")
-    by_id = {request["id"]: request for request in view["requests"]}
-    assert by_id["R1"]["sources"] == {"CORD": {"CHEAP": 2}}
-    assert view["transfers"] == [
-        {"from": "CHEAP", "to": "MAIN", "items": {"CORD": 2}, "cost": 2},
-    ]
-
-
-def test_default_cost_without_transfer_cost(client):
-    # стоимости не заданы: дефолт 1 у всех, при равенстве решает имя склада
-    dataset = {
-        "stock": {"CORD": 0},
-        "requests": [{"id": "R1", "priority": 1, "items": {"CORD": 1}}],
-        "warehouses": {"B": {"CORD": 3}, "A": {"CORD": 3}},
-    }
-    view = upload(client, dataset, "wh-default-cost")
-    by_id = {request["id"]: request for request in view["requests"]}
-    assert by_id["R1"]["status"] == "reserved"
-    assert by_id["R1"]["sources"] == {"CORD": {"A": 1}}
-    assert view["transfer_costs"] == {"A": 1, "B": 1}
-    assert view["transfer_cost_total"] == 1
-
-
-def test_cheaper_warehouse_wins_even_with_later_name(client):
-    # минимум стоимости важнее алфавитного порядка имён
-    dataset = {
-        "stock": {"CORD": 0},
-        "requests": [{"id": "R1", "priority": 1, "items": {"CORD": 1}}],
-        "warehouses": {"AAA": {"CORD": 3}, "ZZZ": {"CORD": 3}},
-        "transfer_cost": {"AAA": 4, "ZZZ": 2},
-    }
-    view = upload(client, dataset, "wh-cost-over-name")
-    by_id = {request["id"]: request for request in view["requests"]}
-    assert by_id["R1"]["sources"] == {"CORD": {"ZZZ": 1}}
-
-
-# ---------------------------------------------------------------------------
-# Дефицит: не хватает даже с учётом всех складов — заявка остаётся pending
-# ---------------------------------------------------------------------------
 
 
 def test_pending_with_deficit_when_everywhere_short(client):
@@ -424,7 +351,7 @@ def test_cancel_returns_materials_to_source_warehouse(client):
     assert by_id["R2"]["sources"] == {"CORD": {"A": 2}}
     assert view["warehouse_free"] == {"A": {"CORD": 1}}
     assert view["transfers"] == [
-        {"from": "A", "to": "MAIN", "items": {"CORD": 2}, "cost": 2},
+        {"from": "A", "to": "MAIN", "items": {"CORD": 2}},
     ]
     assert_conservation(view)
 
@@ -478,7 +405,6 @@ def test_warehouse_session_survives_reload(client):
             {"id": "R2", "priority": 2, "items": {"CORD": 1}},
         ],
         "warehouses": {"A": {"CORD": 3}, "B": {"CORD": 2}},
-        "transfer_cost": {"A": 1, "B": 2},
     }
     upload(client, dataset, "wh-reload")
     response = post(client, "/api/v1/edit", {"request_id": "R2"}, "wh-reload")
@@ -505,7 +431,6 @@ def test_state_and_distribute_expose_warehouse_breakdown(client):
         "stock": {"CORD": 2},
         "requests": [{"id": "R1", "priority": 1, "items": {"CORD": 5}}],
         "warehouses": {"A": {"CORD": 3}},
-        "transfer_cost": {"A": 2},
     }
     upload(client, dataset, "wh-api")
     for path in ("/api/v1/state", "/api/v1/distribute"):
@@ -515,11 +440,9 @@ def test_state_and_distribute_expose_warehouse_breakdown(client):
         }
         assert view["warehouse_free"] == {"A": {"CORD": 0}}
         assert view["stock_totals"] == {"CORD": 5}
-        assert view["transfer_costs"] == {"A": 2}
         assert view["transfers"] == [
-            {"from": "A", "to": "MAIN", "items": {"CORD": 3}, "cost": 6},
+            {"from": "A", "to": "MAIN", "items": {"CORD": 3}},
         ]
-        assert view["transfer_cost_total"] == 6
         by_id = {request["id"]: request for request in view["requests"]}
         assert by_id["R1"]["sources"] == {"CORD": {"MAIN": 2, "A": 3}}
 
@@ -547,7 +470,6 @@ def test_warehouse_distribution_is_deterministic(client):
             "A": {"CORD": 2, "ONT": 2},
             "C": {"CORD": 1},
         },
-        "transfer_cost": {"A": 2, "B": 3, "C": 3},
     }
     first = upload(client, dataset, "wh-det-a")
     export_first = post(client, "/api/v1/export", {}, "wh-det-a")
@@ -573,15 +495,9 @@ def test_invalid_warehouses_reports_reason(client):
         ("warehouses", {"A": {"CORD": -1}}, "invalid_warehouse_qty"),
         ("warehouses", {"A": {"CORD": 1.5}}, "invalid_warehouse_qty"),
         ("warehouses", {"": {"CORD": 1}}, "invalid_warehouse_name"),
-        ("transfer_cost", {"NOPE": 1}, "unknown_warehouse_in_cost"),
-        ("transfer_cost", {"A": -1}, "invalid_transfer_cost"),
-        ("transfer_cost", "fast", "transfer_cost_not_object"),
     ]
     for key, value, expected_error in cases:
         dataset = dict(load_set("demo"))
-        warehouses = {"A": {"CORD": 1}} if key == "transfer_cost" else value
-        if key == "transfer_cost":
-            dataset["warehouses"] = warehouses
         dataset[key] = value
         response = post(client, "/api/v1/upload", dataset, "wh-invalid")
         assert response.status_code == 200
@@ -596,25 +512,6 @@ def test_invalid_warehouses_reports_reason(client):
     assert export == expected
 
 
-def test_transfer_cost_matrix_with_unknown_target_rejected(client):
-    dataset = dict(load_set("demo"))
-    dataset["warehouses"] = {"A": {"CORD": 1}}
-    dataset["transfer_cost"] = {"A": {"NOPE": 1}}
-    response = post(client, "/api/v1/upload", dataset, "wh-matrix-bad")
-    assert response.json()["error"] == "unknown_warehouse_in_cost"
-
-
-def test_transfer_cost_without_warehouses_rejected(client):
-    # стоимость перевозки без складов не имеет смысла
-    dataset = dict(load_set("demo"))
-    dataset["transfer_cost"] = {"A": 1}
-    response = post(client, "/api/v1/upload", dataset, "wh-cost-alone")
-    assert response.json()["error"] == "unknown_warehouse_in_cost"
-
-
-# ---------------------------------------------------------------------------
-# Приоритет склада: 1 — доставить проще всего, добор начинается с него
-# ---------------------------------------------------------------------------
 
 
 def test_warehouse_priority_orders_sourcing(client):
@@ -626,7 +523,6 @@ def test_warehouse_priority_orders_sourcing(client):
             "FAST": {"priority": 2, "stock": {"CORD": 5}},
             "SLOW": {"priority": 1, "stock": {"CORD": 5}},
         },
-        "transfer_cost": {"FAST": 1, "SLOW": 9},
     }
     view = upload(client, dataset, "wh-priority-order")
     by_id = {request["id"]: request for request in view["requests"]}
@@ -755,7 +651,7 @@ def test_disabled_warehouse_stops_sourcing(client):
     assert by_id["R2"]["sources"] == {"CORD": {"A": 1}}
     assert view["warehouse_free"]["A"]["CORD"] == 0
     assert view["transfers"] == [
-        {"from": "A", "to": "MAIN", "items": {"CORD": 3}, "cost": 3},
+        {"from": "A", "to": "MAIN", "items": {"CORD": 3}},
     ]
     assert_conservation(view)
 

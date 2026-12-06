@@ -5,8 +5,6 @@ MAX_WAREHOUSES = 20
 
 # основной склад: имя зарезервировано и не может быть занято другим складом
 MAIN_WAREHOUSE = "MAIN"
-# стоимость перевозки за единицу, если transfer_cost не задана
-DEFAULT_TRANSFER_COST = 1
 
 
 def is_int(value) -> bool:
@@ -36,11 +34,6 @@ def as_request_id(value) -> str:
         raise ValueError(value)
     return value.strip()
 
-
-def as_transfer_cost(value) -> int:
-    if not is_int(value) or value < 0:
-        raise ValueError(value)
-    return value
 
 
 def as_priority(value) -> int:

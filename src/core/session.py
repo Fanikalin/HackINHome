@@ -1,13 +1,13 @@
 import contextvars
 import json
 import os
+import re
 import threading
 import uuid
 from enum import Enum
 from typing import Any
 
 from .validation import (
-    DEFAULT_TRANSFER_COST,
     MAIN_WAREHOUSE,
     MAX_MATERIALS,
     MAX_REQUESTS,
@@ -52,8 +52,21 @@ class BoostImpossible(Exception):
         self.request_id = request_id
 
 
-def sort_key(request: dict) -> tuple[int, str]:
-    return (request["priority"], request["id"])
+def id_natural_key(request_id: str) -> tuple:
+    """Естественный ключ id: числа сравниваются как числа.
+
+    «При равенстве приоритетов решает номер» из ТЗ — это численный
+    порядок: R9 раньше R10, а не лексическое «R10» < «R9».
+    """
+    return tuple(
+        (0, int(part), "") if part.isdigit() else (1, 0, part)
+        for part in re.split(r"(\d+)", request_id)
+        if part
+    )
+
+
+def sort_key(request: dict) -> tuple[int, tuple]:
+    return (request["priority"], id_natural_key(request["id"]))
 
 
 def merge_stock_fields(data: Any) -> Any:
@@ -373,48 +386,20 @@ class Session:
             return stock, default_priority
         return None, default_priority
 
-    def _transfer_unit_costs(
-        self, warehouses: dict[str, dict[str, int]]
-    ) -> dict[str, int]:
-        """Стоимость перевозки единицы со склада на основной склад.
-
-        transfer_cost — плоский словарь «склад: стоимость» или матрица
-        «склад: {склад-получатель: стоимость}»; для перевозок на основной
-        склад в матрице используется ключ MAIN. Отсутствующее значение —
-        дефолт, некорректное тоже (режим не должен падать).
-        """
-        costs: dict[str, int] = {}
-        raw = (self._dataset or {}).get("transfer_cost")
-        if not isinstance(raw, dict):
-            return costs
-        for name in warehouses:
-            value = raw.get(name, DEFAULT_TRANSFER_COST)
-            if isinstance(value, dict):
-                value = value.get(MAIN_WAREHOUSE, DEFAULT_TRANSFER_COST)
-            if not is_int(value) or value < 0:
-                value = DEFAULT_TRANSFER_COST
-            costs[name] = value
-        return costs
-
     def _warehouse_order(
         self, warehouses: dict[str, dict[str, int]]
     ) -> list[str]:
         """Порядок добора: сначала склады с меньшим приоритетом (доставить
-        проще), затем дешевле перевозка, при равенстве — по имени.
-        «Не работающие» склады не участвуют в новых резервах.
+        проще), при равенстве — по имени. «Не работающие» склады
+        не участвуют в новых резервах.
         """
-        costs = self._transfer_unit_costs(warehouses)
         return sorted(
             (
                 name
                 for name in warehouses
                 if name not in self._disabled_warehouses
             ),
-            key=lambda name: (
-                self._warehouse_priorities.get(name, 1),
-                costs.get(name, DEFAULT_TRANSFER_COST),
-                name,
-            ),
+            key=lambda name: self._warehouse_priorities.get(name, 1),
         )
 
     def _warehouse_extra(self, code: str) -> int:
@@ -1205,7 +1190,7 @@ class Session:
             self.allocate()
             return self.view(boost_flags=True)
 
-    def _transfer_plan(self) -> tuple[list[dict], int]:
+    def _transfer_plan(self) -> list[dict]:
         """План перемещений на основной склад: агрегат по складам-источникам."""
         plan: dict[str, dict[str, int]] = {}
         for by_code in self._sources.values():
@@ -1215,25 +1200,14 @@ class Session:
                         continue
                     bucket = plan.setdefault(location, {})
                     bucket[code] = bucket.get(code, 0) + qty
-        costs = self._transfer_unit_costs(self._warehouses)
-        transfers: list[dict] = []
-        total = 0
-        for location in sorted(plan):
-            items = dict(sorted(plan[location].items()))
-            cost = sum(
-                qty * costs.get(location, DEFAULT_TRANSFER_COST)
-                for qty in items.values()
-            )
-            total += cost
-            transfers.append(
-                {
-                    "from": location,
-                    "to": MAIN_WAREHOUSE,
-                    "items": items,
-                    "cost": cost,
-                }
-            )
-        return transfers, total
+        return [
+            {
+                "from": location,
+                "to": MAIN_WAREHOUSE,
+                "items": dict(sorted(items.items())),
+            }
+            for location, items in sorted(plan.items())
+        ]
 
     def view(self, boost_flags: bool = False) -> dict:
         with self._lock:
@@ -1314,14 +1288,7 @@ class Session:
                     for code, qty in stock.items():
                         totals[code] = totals.get(code, 0) + qty
                 result["stock_totals"] = totals
-                costs = self._transfer_unit_costs(self._warehouses)
-                result["transfer_costs"] = {
-                    name: costs.get(name, DEFAULT_TRANSFER_COST)
-                    for name in sorted(self._warehouses)
-                }
-                transfers, total = self._transfer_plan()
-                result["transfers"] = transfers
-                result["transfer_cost_total"] = total
+                result["transfers"] = self._transfer_plan()
             return result
 
     def export(self) -> dict:

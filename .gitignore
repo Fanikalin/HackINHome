@@ -19,11 +19,3 @@ data/sessions.json
 
 # Скриншоты обсуждения интерфейса
 tests/*.png
-
-# Google API: OAuth-креды и токен — никогда не публикуются
-presentation/credentials.json
-presentation/token.json
-
-# Виртуальное окружение генератора презентации
-presentation/.venv/
-presentation/__pycache__/
