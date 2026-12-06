@@ -1,7 +1,8 @@
 from .api import execute_endpoint
 from .core import current_session_id, store as session_store
-from fastapi import FastAPI, Request, Response
+from fastapi import Body, FastAPI, Request, Response
 from fastapi.responses import RedirectResponse
+from typing import Any
 import mimetypes
 import os
 import uuid
@@ -35,7 +36,12 @@ async def root():
 
 
 @app.post("/api/{endpoint:path}")
-async def api_endpoint(endpoint: str, request: Request, response: Response, data: dict):
+async def api_endpoint(
+    endpoint: str,
+    request: Request,
+    response: Response,
+    data: Any = Body(None),
+):
     if not endpoint:
         return {"error": "no_endpoint"}
     bind_user_session(request, response)

@@ -15,26 +15,23 @@ from src.core.session import minimum_cover  # noqa: E402
 
 session_module = importlib.import_module("src.core.session")
 SETS = ROOT / "tests" / "sets"
+EXPECTED = ROOT / "tests" / "expected"
 
 
 def load(name: str) -> dict:
     return json.loads((SETS / name).read_text(encoding="utf-8"))
 
 
-def normalize(view: dict) -> dict:
-    """Сводит ответ API к формату expected_*.json."""
-    return {
-        "requests": [
-            {
-                "id": request["id"],
-                "status": request["status"],
-                "shortages": request.get("deficit", {}),
-            }
-            for request in view["requests"]
-        ],
-        "free_stock": view["free_stock"],
-        "summary": view["summary"],
-    }
+def load_expected(name: str) -> dict:
+    return json.loads((EXPECTED / name).read_text(encoding="utf-8"))
+
+
+def assert_export(actual: dict, expected: dict) -> None:
+    """Экспорт совпадает с эталоном: значения и порядок ключей/заявок."""
+    assert actual == expected
+    assert json.dumps(actual, ensure_ascii=False) == json.dumps(
+        expected, ensure_ascii=False
+    )
 
 
 def post(client: TestClient, path: str, payload: dict, session_id: str):
@@ -57,7 +54,26 @@ def test_demo_before_cancel(client):
 
     response = post(client, "/api/v1/distribute", {}, "test-before")
     assert response.status_code == 200
-    assert normalize(response.json()) == load("expected_before_cancel.json")
+    by_id = {request["id"]: request for request in response.json()["requests"]}
+    assert {rid: r["status"] for rid, r in by_id.items()} == {
+        "R101": "reserved",
+        "R102": "pending",
+        "R103": "reserved",
+        "R104": "reserved",
+    }
+    assert by_id["R102"]["deficit"] == {"CORD": 2, "ONT": 2}
+
+    # Выгрузка совпадает с эталоном жюри до отмены.
+    expected = load_expected("expected_before_cancel.json")
+    response = post(client, "/api/v1/export", {}, "test-before")
+    assert response.status_code == 200
+    assert_export(response.json(), expected)
+
+    # Файл, который скачивает интерфейс (JSON.stringify(data, null, 2)),
+    # совпадает с эталоном байт-в-байт (с точностью до финального перевода строки).
+    downloaded = json.dumps(response.json(), ensure_ascii=False, indent=2)
+    reference_text = (EXPECTED / "expected_before_cancel.json").read_text(encoding="utf-8")
+    assert downloaded == reference_text.rstrip("\n")
 
 
 def test_demo_after_cancel_r101(client):
@@ -75,13 +91,31 @@ def test_demo_after_cancel_r101(client):
     assert cancelled["reserved"] == {}
     assert cancelled["deficit"] == {}
 
-    expected = load("expected_after_cancel_R101.json")
-    assert normalize(data) == expected
+    expected = load_expected("expected_after_cancel_R101.json")
+    response = post(client, "/api/v1/export", {}, "test-after")
+    assert response.status_code == 200
+    assert_export(response.json(), expected)
+
+    downloaded = json.dumps(response.json(), ensure_ascii=False, indent=2)
+    reference_text = (EXPECTED / "expected_after_cancel_R101.json").read_text(encoding="utf-8")
+    assert downloaded == reference_text.rstrip("\n")
 
     # Состояние после перезагрузки страницы должно совпадать с ответом отмены.
     response = post(client, "/api/v1/state", {}, "test-after")
     assert response.status_code == 200
-    assert normalize(response.json()) == expected
+    by_id = {request["id"]: request for request in response.json()["requests"]}
+    assert {rid: r["status"] for rid, r in by_id.items()} == {
+        "R101": "cancelled",
+        "R102": "reserved",
+        "R103": "reserved",
+        "R104": "reserved",
+    }
+    assert response.json()["free_stock"] == expected["free_stock"]
+
+    # Рестарт сервера: выгрузка из восстановленной сессии совпадает с эталоном.
+    session_module.store.save()
+    reloaded = session_module.SessionStore(session_module.store._path)
+    assert_export(reloaded.get("test-after").export(), expected)
 
 
 def test_demo_restore_r101(client):
@@ -93,7 +127,7 @@ def test_demo_restore_r101(client):
     assert response.status_code == 200
     assert response.json()["cancelled"] == "R101"
 
-    # Чтобы вернуть R101, достаточно отменить резерв R102 — он получил
+    # Чтобы вернуть R101, достаточно вытеснить R102 — он получил
     # материалы R101 после отмены и имеет тот же приоритет, но больший id.
     response = post(
         client,
@@ -102,7 +136,7 @@ def test_demo_restore_r101(client):
         "test-restore",
     )
     assert response.status_code == 200
-    assert response.json() == {"request_id": "R101", "cancel": ["R102"]}
+    assert response.json() == {"request_id": "R101", "displace": ["R102"]}
 
     response = post(
         client,
@@ -113,21 +147,23 @@ def test_demo_restore_r101(client):
     assert response.status_code == 200
     data = response.json()
     assert data["restored"] == "R101"
-    assert data["cancelled"] == ["R102"]
+    assert data["displaced"] == ["R102"]
 
     by_id = {request["id"]: request for request in data["requests"]}
     assert by_id["R101"]["status"] == "reserved"
     assert by_id["R101"]["reserved"] == {"CORD": 2, "ONT": 3}
     assert by_id["R101"]["deficit"] == {}
-    assert by_id["R102"]["status"] == "cancelled"
+    # Вытесненная R102 не отменена, а перешла в ожидание: она остаётся
+    # в распределении и получит материалы, когда они освободятся.
+    assert by_id["R102"]["status"] == "pending"
     assert by_id["R102"]["reserved"] == {}
-    assert by_id["R102"]["deficit"] == {}
+    assert by_id["R102"]["deficit"] == {"CORD": 2, "ONT": 2}
     assert data["free_stock"] == {"ADAPTER": 1, "CORD": 2, "ONT": 2}
     assert data["summary"] == {
         "total": 4,
         "reserved": 3,
-        "pending": 0,
-        "cancelled": 1,
+        "pending": 1,
+        "cancelled": 0,
     }
 
     # Состояние после перезагрузки страницы сохраняет восстановленный резерв.
@@ -136,7 +172,7 @@ def test_demo_restore_r101(client):
     assert {r["id"]: r["status"] for r in response.json()["requests"]} == {
         "R103": "reserved",
         "R101": "reserved",
-        "R102": "cancelled",
+        "R102": "pending",
         "R104": "reserved",
     }
 
@@ -158,7 +194,7 @@ def test_restore_without_cancellations(client):
         "test-restore-free",
     )
     assert response.status_code == 200
-    assert response.json() == {"request_id": "R1", "cancel": []}
+    assert response.json() == {"request_id": "R1", "displace": []}
 
     response = post(
         client,
@@ -169,7 +205,7 @@ def test_restore_without_cancellations(client):
     assert response.status_code == 200
     data = response.json()
     assert data["restored"] == "R1"
-    assert data["cancelled"] == []
+    assert data["displaced"] == []
     assert data["free_stock"] == {"A": 3}
 
 
@@ -321,9 +357,9 @@ def test_restore_forced_target_survives_reload(client):
     )
     assert response.status_code == 200
 
-    # R00 сейчас занимает материалы, но после его отмены R07 (более важная
-    # ожидающая заявка) заберёт их себе. Восстановленная R08 должна получить
-    # резерв вне очереди — и сохранить его после перезагрузки.
+    # R00 занимает материалы, которых не хватает R08, поэтому план
+    # восстановления вытесняет его. Резерв R08 выдаётся вне очереди
+    # (forced) — и сохраняется после перезагрузки.
     response = post(
         client,
         "/api/v1/edit",
@@ -331,7 +367,7 @@ def test_restore_forced_target_survives_reload(client):
         "test-restore-forced",
     )
     assert response.status_code == 200
-    assert response.json() == {"request_id": "R08", "cancel": ["R00"]}
+    assert response.json() == {"request_id": "R08", "displace": ["R00"]}
 
     response = post(
         client,
@@ -342,22 +378,25 @@ def test_restore_forced_target_survives_reload(client):
     assert response.status_code == 200
     data = response.json()
     assert data["restored"] == "R08"
-    assert data["cancelled"] == ["R00"]
+    # После перераспределения запас 7 снова делится: 3 забирает R08 и 4
+    # возвращает себе R00, поэтому лишились резервов R04 и R09, а R00 — нет.
+    assert data["displaced"] == ["R04", "R09"]
     by_id = {request["id"]: request for request in data["requests"]}
     assert by_id["R08"]["status"] == "reserved"
     assert by_id["R08"]["reserved"] == {"M0": 3}
-    assert by_id["R00"]["status"] == "cancelled"
+    assert by_id["R00"]["status"] == "reserved"
+    assert by_id["R00"]["reserved"] == {"M0": 4}
     assert by_id["R07"]["status"] == "pending"
 
     expected = {
-        "R00": "cancelled",
+        "R00": "reserved",
         "R07": "pending",
         "R08": "reserved",
-        "R09": "reserved",
-        "R04": "reserved",
+        "R09": "pending",
+        "R04": "pending",
         "R01": "pending",
         "R02": "pending",
-        "R03": "reserved",
+        "R03": "pending",
         "R05": "pending",
         "R06": "pending",
     }

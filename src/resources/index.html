@@ -15,7 +15,7 @@
             if (dark) document.documentElement.setAttribute('data-theme', 'dark');
         })();
     </script>
-    <link rel="stylesheet" href="index.css?v=19">
+    <link rel="stylesheet" href="index.css?v=58">
 </head>
 <body>
 
@@ -32,6 +32,8 @@
         <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8"/></symbol>
         <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
         <symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 4v16m0 0l-3-3m3 3l3-3M16 20V4m0 0l-3 3m3-3l3 3"/></symbol>
+        <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
     </svg>
 
     <!-- Единая панель управления -->
@@ -43,44 +45,22 @@
             <button class="btn btn-ghost" id="export-btn" title="Скачать dataset.json: статусы, дефициты, остатки">
                 <svg class="icon" aria-hidden="true"><use href="#i-export"/></svg> Экспорт
             </button>
+            <button class="btn btn-ghost" id="add-stock-btn" title="Добавить ресурс">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Ресурс
+            </button>
+            <button class="btn btn-ghost" id="add-request-btn" title="Создать заявку">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Заявка
+            </button>
+            <button class="btn btn-ghost hidden" id="wh-new-btn" title="Добавить склад">
+                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Склад
+            </button>
             <input type="file" id="import-input" accept=".json,application/json" hidden>
         </div>
 
-        <div class="appbar-view">
-            <div class="segmented" id="filter-seg" role="group" aria-label="Фильтр заявок по статусу">
-                <button type="button" class="seg-btn active" data-view="all" aria-pressed="true">Все</button>
-                <button type="button" class="seg-btn" data-view="reserved" aria-pressed="false">
-                    В резерве <span class="seg-count" id="count-reserved"></span>
-                </button>
-                <button type="button" class="seg-btn" data-view="pending" aria-pressed="false">
-                    Ожидают <span class="seg-count" id="count-pending"></span>
-                </button>
-                <button type="button" class="seg-btn" data-view="cancelled" aria-pressed="false">
-                    Отменены <span class="seg-count" id="count-cancelled"></span>
-                </button>
-            </div>
-
-            <div class="dropdown-wrapper">
-                <button class="btn btn-ghost" id="sort-btn" aria-haspopup="true" aria-expanded="false">
-                    <svg class="icon" aria-hidden="true"><use href="#i-sort"/></svg>
-                    <span id="sort-current">приоритет ↑</span>
-                    <svg class="icon icon-xs" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </button>
-                <div class="dropdown-menu" id="sort-menu">
-                    <button type="button" class="dropdown-item" data-sort="priority-asc">Приоритет: сначала высокие</button>
-                    <button type="button" class="dropdown-item" data-sort="priority-desc">Приоритет: сначала низкие</button>
-                    <button type="button" class="dropdown-item" data-sort="pending-first">Сначала ожидающие</button>
-                    <button type="button" class="dropdown-item" data-sort="deficit-desc">Больше дефицит — выше</button>
-                    <button type="button" class="dropdown-item" data-sort="id-asc">ID по возрастанию</button>
-                    <button type="button" class="dropdown-item" data-sort="id-desc">ID по убыванию</button>
-                </div>
-            </div>
-
-            <button class="icon-btn" id="theme-toggle" aria-pressed="false" aria-label="Переключить тему">
-                <svg class="icon theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
-                <svg class="icon theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
-            </button>
-        </div>
+        <button class="icon-btn" id="theme-toggle" aria-pressed="false" aria-label="Переключить тему">
+            <svg class="icon theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+            <svg class="icon theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
+        </button>
     </header>
 
     <!-- Тост -->
@@ -91,106 +71,83 @@
         </button>
     </div>
 
-    <!-- Рабочая область -->
+    <!-- Рабочая область: ресурсы слева, заявки справа; верхушки списков на одном уровне -->
     <main>
-        <section class="left-column">
-            <h2 class="section-title">Заявки</h2>
-            <div id="cards-container"></div>
-
-            <button class="btn-add" id="add-request-btn">
-                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Заявка
-            </button>
-            <form class="inline-form hidden" id="request-form">
-                <div class="form-panel">
-                    <div class="edit-row">
-                        <input type="text" id="request-id" placeholder="ID заявки" autocomplete="off" aria-label="ID заявки">
-                        <div class="chips-area">
-                            <span class="chips" id="items-chips"></span>
-                            <button type="button" class="btn-position-add" id="position-add" title="Добавить позицию" aria-label="Добавить позицию">
-                                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-                            </button>
-                            <div class="position-row hidden" id="position-row">
-                                <input type="text" id="position-code" placeholder="Код материала" autocomplete="off" aria-label="Код материала">
-                                <input type="number" id="position-qty" placeholder="Кол-во" min="1" step="1" aria-label="Количество">
-                            </div>
-                        </div>
-                        <input type="number" id="request-priority" placeholder="Приоритет" min="1" step="1" value="1"
-                               aria-label="Приоритет: 1 — высокий" title="1 — высокий, 2 — средний, 3 — низкий">
-                    </div>
-                </div>
-                <div class="form-actions-vertical">
-                    <button type="submit" class="btn-icon confirm" title="Добавить заявку" aria-label="Добавить заявку">
-                        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
-                    </button>
-                    <button type="button" class="btn-icon cancel" id="request-cancel" title="Отмена" aria-label="Отмена">
-                        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
-                    </button>
-                </div>
-            </form>
-        </section>
-
-        <aside class="right-column">
-            <h2 class="section-title">Ресурсы</h2>
-            <div id="stock-list"></div>
-            <button class="btn-add" id="add-stock-btn">
-                <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Ресурс
-            </button>
-            <form class="inline-form hidden" id="stock-form">
-                <div class="form-panel">
-                    <div class="edit-row">
-                        <input type="text" id="stock-code" placeholder="Код (например, CORD)" autocomplete="off" aria-label="Код ресурса">
-                        <input type="number" id="stock-qty" placeholder="Количество" min="0" step="1" aria-label="Количество ресурса">
-                    </div>
-                </div>
-                <div class="form-actions-vertical">
-                    <button type="submit" class="btn-icon confirm" title="Добавить ресурс" aria-label="Добавить ресурс">
-                        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
-                    </button>
-                    <button type="button" class="btn-icon cancel" id="stock-cancel" title="Отмена" aria-label="Отмена">
-                        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
-                    </button>
-                </div>
-            </form>
-
-            <div id="free-section">
-                <h2 class="section-title">Остатки</h2>
-                <div id="free-list"></div>
+        <aside class="col-resources">
+            <div class="section-head">
+                <h2 class="section-title">Ресурсы</h2>
             </div>
+            <div id="stock-list"></div>
 
-            <div class="summary" id="summary"></div>
+            <!-- Межскладской режим: тумблер и карточки других складов -->
+            <div class="wh-block" id="wh-block">
+                <label class="wh-toggle" for="wh-mode-toggle">
+                    <input type="checkbox" id="wh-mode-toggle">
+                    <span class="wh-switch" aria-hidden="true"></span>
+                    <span class="wh-toggle-label">С других складов</span>
+                </label>
+                <div id="wh-panels" class="hidden">
+                    <div id="warehouse-list"></div>
+                </div>
+            </div>
         </aside>
+
+        <section class="col-requests">
+            <div class="list-toolbar">
+                <h2 class="section-title">Заявки</h2>
+                <div class="segmented" id="filter-seg" role="group" aria-label="Фильтр заявок по статусу">
+                    <button type="button" class="seg-btn active" data-view="all" aria-pressed="true">
+                        Все <span class="seg-count" id="count-all"></span>
+                    </button>
+                    <button type="button" class="seg-btn" data-view="reserved" aria-pressed="false">
+                        В резерве <span class="seg-count" id="count-reserved"></span>
+                    </button>
+                    <button type="button" class="seg-btn" data-view="pending" aria-pressed="false">
+                        Ожидают <span class="seg-count" id="count-pending"></span>
+                    </button>
+                    <button type="button" class="seg-btn" data-view="cancelled" aria-pressed="false">
+                        Отменены <span class="seg-count" id="count-cancelled"></span>
+                    </button>
+                </div>
+
+                <div class="dropdown-wrapper">
+                    <button class="btn btn-ghost" id="sort-btn" aria-haspopup="true" aria-expanded="false">
+                        <svg class="icon" aria-hidden="true"><use href="#i-sort"/></svg>
+                        <span id="sort-current">приоритет ↑</span>
+                        <svg class="icon icon-xs" aria-hidden="true"><use href="#i-chevron"/></svg>
+                    </button>
+                    <div class="dropdown-menu" id="sort-menu">
+                        <button type="button" class="dropdown-item" data-sort="priority-asc">Приоритет: сначала высокие</button>
+                        <button type="button" class="dropdown-item" data-sort="priority-desc">Приоритет: сначала низкие</button>
+                        <button type="button" class="dropdown-item" data-sort="pending-first">Сначала ожидающие</button>
+                        <button type="button" class="dropdown-item" data-sort="deficit-desc">Больше дефицит — выше</button>
+                        <button type="button" class="dropdown-item" data-sort="id-asc">ID по возрастанию</button>
+                        <button type="button" class="dropdown-item" data-sort="id-desc">ID по убыванию</button>
+                    </div>
+                </div>
+            </div>
+            <div id="cards-container"></div>
+        </section>
     </main>
 
-    <!-- Табличка заявки: тултип / закрепление по клику -->
-    <div id="tooltip" role="tooltip" aria-hidden="true"></div>
-
-    <!-- Подтверждение отмены резерва -->
-    <div class="modal-backdrop hidden" id="cancel-confirm-modal" role="dialog" aria-modal="true"
-         aria-labelledby="cancel-confirm-title" aria-describedby="cancel-confirm-message" aria-hidden="true">
+    <!-- Карточка заявки: полноценное открытие по клику на строку -->
+    <div id="request-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Заявка">
+        <div class="modal-backdrop" id="modal-backdrop"></div>
         <div class="modal-card">
-            <h3 class="modal-title" id="cancel-confirm-title">Вы уверены, что хотите отменить резерв?</h3>
-            <p class="modal-message" id="cancel-confirm-message" data-confirm-message>
-                Вы сможете восстановить отменённый резерв до конца сессии
-            </p>
-            <div class="modal-actions">
-                <button type="button" class="btn btn-ghost" id="cancel-confirm-no" data-confirm-cancel>Не отменять</button>
-                <button type="button" class="btn btn-danger" id="cancel-confirm-yes" data-confirm-ok>Подтвердить отмену</button>
-            </div>
+            <header class="modal-head">
+                <span class="modal-title" id="modal-title"></span>
+                <span class="modal-status" id="modal-status"></span>
+                <button type="button" class="icon-btn modal-close" id="modal-close" title="Закрыть" aria-label="Закрыть заявку">
+                    <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+                </button>
+            </header>
+            <div class="modal-body" id="modal-body"></div>
+            <footer class="modal-actions" id="modal-actions"></footer>
         </div>
     </div>
 
-    <!-- Подтверждение восстановления резерва -->
-    <div class="modal-backdrop hidden" id="restore-confirm-modal" role="dialog" aria-modal="true"
-         aria-labelledby="restore-confirm-title" aria-describedby="restore-confirm-message" aria-hidden="true">
-        <div class="modal-card">
-            <h3 class="modal-title" id="restore-confirm-title">Вы уверены, что хотите восстановить резерв?</h3>
-            <p class="modal-message" id="restore-confirm-message" data-confirm-message></p>
-            <div class="modal-actions">
-                <button type="button" class="btn btn-ghost" data-confirm-cancel>Не восстанавливать</button>
-                <button type="button" class="btn btn-accent" data-confirm-ok>Подтвердить восстановление</button>
-            </div>
-        </div>
-    </div>
+    <!-- Название ресурса под курсором при наведении на сектор полосы -->
+    <div id="hover-label" aria-hidden="true"></div>
 
     <!-- Оверлей drag & drop импорта -->
     <div id="dropzone" class="hidden" aria-hidden="true">
@@ -214,6 +171,6 @@
         });
     </script>
 
-    <script src="script.js?v=19"></script>
+    <script src="script.js?v=60"></script>
 </body>
 </html>

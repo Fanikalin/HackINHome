@@ -7,4 +7,4 @@ def entry(request=None, response=None, body=None) -> dict:
     if not session.has_dataset():
         return error("no_dataset")
 
-    return session.view()
+    return session.view(boost_flags=True)

@@ -14,4 +14,4 @@ def entry(request=None, response=None, body=None) -> dict:
         except KeyError as exc:
             return error("unknown_request", request_id=exc.args[0])
 
-    return session.view()
+    return session.view(boost_flags=True)
