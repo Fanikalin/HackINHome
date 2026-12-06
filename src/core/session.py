@@ -58,9 +58,11 @@ def id_natural_key(request_id: str) -> tuple:
     «При равенстве приоритетов решает номер» из ТЗ — это численный
     порядок: R9 раньше R10, а не лексическое «R10» < «R9».
     """
+    # раны только из ASCII-цифр ([0-9], как \d в JS): не-ASCII «цифры»
+    # сравниваются как текст и на бэкенде, и во фронтовом idCompare
     return tuple(
-        (0, int(part), "") if part.isdigit() else (1, 0, part)
-        for part in re.split(r"(\d+)", request_id)
+        (0, int(part), "") if part.isascii() and part.isdigit() else (1, 0, part)
+        for part in re.split(r"([0-9]+)", request_id)
         if part
     )
 
@@ -1289,6 +1291,13 @@ class Session:
                         totals[code] = totals.get(code, 0) + qty
                 result["stock_totals"] = totals
                 result["transfers"] = self._transfer_plan()
+                # суммарный объём перевозок: сколько единиц предстоит
+                # переместить на основной склад по всем складам-источникам
+                result["transfer_cost_total"] = sum(
+                    qty
+                    for transfer in result["transfers"]
+                    for qty in transfer["items"].values()
+                )
             return result
 
     def export(self) -> dict:

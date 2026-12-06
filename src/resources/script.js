@@ -42,10 +42,50 @@ const SORT_SHORT = {
 
 const deficitSum = (r) => Object.values(r.deficit || {}).reduce((a, b) => a + b, 0);
 
-// id «по-человечески»: числа внутри строки сравниваются как числа,
-// поэтому R9 стоит раньше R10, а не после (лексически «R10» < «R9»)
-const ID_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-const idCompare = (a, b) => ID_COLLATOR.compare(a.id, b.id);
+// --- Сравнение id ровно как на сервере (id_natural_key в session.py) ---
+// числа внутри id — как числа (R9 раньше R10), текст — по кодовым точкам
+// (R101B < R101C < R101a). Intl.Collator не годится: с sensitivity 'base'
+// он безрегистровый и вдобавок locale-зависимый, поэтому витрина
+// «приоритет ↑» (порядок обработки) расходилась с сервером на id
+// в смешанном регистре.
+
+// сравнение строк по кодовым точкам (как < в Python); оператор < в JS
+// сравнивает кодовые единицы UTF-16 и расходится с Python на символах
+// вне базовой плоскости
+function codePointCompare(a, b) {
+    if (a === b) return 0;
+    const pointsA = Array.from(a);
+    const pointsB = Array.from(b);
+    const len = Math.min(pointsA.length, pointsB.length);
+    for (let i = 0; i < len; i += 1) {
+        const pa = pointsA[i].codePointAt(0);
+        const pb = pointsB[i].codePointAt(0);
+        if (pa !== pb) return pa - pb;
+    }
+    return pointsA.length - pointsB.length;
+}
+
+function idNaturalKey(id) {
+    return `${id}`
+        .split(/(\d+)/)
+        .filter((part) => part !== '')
+        .map((part) => (/^\d+$/.test(part)
+            ? [0, Number(part), '']
+            : [1, 0, part]));
+}
+
+function idCompare(a, b) {
+    const keyA = idNaturalKey(a.id);
+    const keyB = idNaturalKey(b.id);
+    const len = Math.min(keyA.length, keyB.length);
+    for (let i = 0; i < len; i += 1) {
+        if (keyA[i][0] !== keyB[i][0]) return keyA[i][0] - keyB[i][0];
+        if (keyA[i][1] !== keyB[i][1]) return keyA[i][1] - keyB[i][1];
+        const byText = codePointCompare(keyA[i][2], keyB[i][2]);
+        if (byText !== 0) return byText;
+    }
+    return keyA.length - keyB.length;
+}
 
 const SORTS = {
     'id-asc': (a, b) => idCompare(a, b),
@@ -76,6 +116,7 @@ const icon = (name, cls = 'icon') => `<svg class="${cls}" aria-hidden="true"><us
 
 const LOCAL_MESSAGES = {
     network_error: 'Сервер недоступен. Убедитесь, что бэкенд запущен.',
+    server_error: 'Внутренняя ошибка сервера (HTTP {status}). Данные не обновлены — попробуйте ещё раз.',
 };
 
 // Серверные коды ошибок -> поле формы для красной обводки
@@ -249,8 +290,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function api(endpoint, payload = {}) {
+        let res;
         try {
-            const res = await fetch(endpoint, {
+            res = await fetch(endpoint, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -258,10 +300,24 @@ document.addEventListener('DOMContentLoaded', () => {
                 },
                 body: JSON.stringify(payload),
             });
-            return res.json();
         } catch {
             return { error: 'network_error', params: {} };
         }
+        let data;
+        try {
+            data = await res.json();
+        } catch {
+            // тело не JSON (например, страница шлюза) — как сетевая ошибка
+            return { error: 'network_error', params: {} };
+        }
+        if (!res.ok && !(data && data.error)) {
+            // HTTP-ошибка без привычного {error} — например, 500 FastAPI
+            // {"detail": "Internal Server Error"} после неудачного сохранения
+            // сессии на диск. Приводим к общему виду, чтобы существующие
+            // проверки view.error сработали и данные на экране не трогались
+            return { error: 'server_error', params: { status: res.status } };
+        }
+        return data;
     }
 
     async function messageFor(payload) {
@@ -1412,7 +1468,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const total = document.createElement('div');
         total.className = 'wh-transfer-total';
-        total.textContent = `Всего к перевозке: ${totalQty} ед.`;
+        const grandTotal = (state.view || {}).transfer_cost_total ?? totalQty;
+        total.textContent = `Всего к перевозке: ${grandTotal} ед.`;
         whTransfers.appendChild(total);
     }
 
@@ -1424,8 +1481,26 @@ document.addEventListener('DOMContentLoaded', () => {
         render();
     }
 
+    // мёртвые коды в фильтре ресурсов: если ресурс удалён со всех
+    // показанных складов, его строка больше не существует — снять фильтр
+    // кликом нечем, а «Показать все» не появляется (заявки с этим кодом
+    // в items продолжают проходить). Такой код вылетает из фильтра сам.
+    function sanitizeResourceFilter() {
+        const view = state.view;
+        if (!view) return;
+        const pools = [view.stock || {}];
+        if (state.whMode) {
+            for (const info of Object.values(view.warehouses || {})) {
+                pools.push(info.stock || {});
+            }
+        }
+        state.resourceFilter = state.resourceFilter.filter((code) =>
+            pools.some((pool) => pool[code] !== undefined));
+    }
+
     // Перерисовка по последнему ответу сервера: распределение уже выполнено на бэкенде.
     function render() {
+        sanitizeResourceFilter();
         const view = state.view;
         renderRows(view ? view.requests : []);
         renderWarehouses();
@@ -1895,7 +1970,15 @@ document.addEventListener('DOMContentLoaded', () => {
             await showServerError(view);
             return;
         }
-        if (view && typeof view.warehouse_mode === 'boolean') {
+        // ответ без error, но и без списка заявок — не валидный view
+        // (подстраховка на случай, когда проверка в api() не поймала).
+        // state.view не трогаем: интерфейс продолжает показывать
+        // последние живые данные вместо «кирпича»
+        if (!view || !Array.isArray(view.requests)) {
+            showStatus('Сервер вернул некорректный ответ — данные не обновлены.', 'error', true);
+            return;
+        }
+        if (typeof view.warehouse_mode === 'boolean') {
             // тумблер «С других складов» следует за сервером: он источник
             // истины по режиму расчёта (панели, дефициты, transfers)
             syncWarehouseMode(view);
@@ -2128,7 +2211,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // в сессии пользователя (кука hih_session) и не сбрасываются при обновлении.
     async function restoreState() {
         const view = await api(API.state);
-        if (view && !view.error) {
+        if (view && !view.error && Array.isArray(view.requests)) {
             state.view = view;
             // режим следует за набором: без складов тумблер выключен
             syncWarehouseMode(view);
@@ -2136,6 +2219,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const total = view.summary ? view.summary.total : (view.requests || []).length;
             showStatus(`Восстановлено: ${total} заявок.`, 'info');
         } else {
+            // сессии ещё нет (или сервер отдал не view) — просто пустой экран
             render();
         }
     }
