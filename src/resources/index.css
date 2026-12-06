@@ -1100,6 +1100,39 @@ input[type="number"]::-webkit-inner-spin-button {
     padding: 2px 0;
 }
 
+/* --- План перевозок на основной склад (transfers из ответа сервера) --- */
+#wh-transfers { margin-top: 12px; }
+
+.wh-transfers-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+}
+
+.wh-transfer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    margin-bottom: 6px;
+    font-size: 12px;
+    min-width: 0;
+}
+
+.wh-transfer-route { font-weight: 600; white-space: nowrap; }
+
+.wh-transfer-items {
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wh-transfer-total { font-size: 12px; color: var(--text-muted); }
+
 /* --- Межскладской режим: цвета складов, карточки, сегменты резервов ---
    Палитра складов без красного/оранжевого (дефицит) и фиолетового
    (основной склад). Каждый класс цвета задаёт --wh-color, который

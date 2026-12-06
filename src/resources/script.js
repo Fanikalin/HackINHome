@@ -95,6 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const whToggle = document.getElementById('wh-mode-toggle');
     const whPanels = document.getElementById('wh-panels');
     const whNewBtn = document.getElementById('wh-new-btn');
+    const whTransfers = document.getElementById('wh-transfers');
     const warehouseList = document.getElementById('warehouse-list');
     const sortBtn = document.getElementById('sort-btn');
     const sortMenu = document.getElementById('sort-menu');
@@ -145,7 +146,11 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             localStorage.setItem('hih_wh_mode', state.whMode ? '1' : '0');
         } catch { /* приватный режим */ }
+        // панели показываются сразу, а сервер честно пересчитывает
+        // распределение и дефициты: выключен — только основной склад,
+        // включён — с другими складами (action set_warehouse_mode)
         render();
+        setWarehouseMode(state.whMode);
     });
 
     // «＋ Склад» в шапке: форма создания открывается над карточками
@@ -727,6 +732,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!enabled) {
             state.whSelected = state.whSelected.filter((w) => w !== name);
             state.whRows = state.whRows.filter((r) => r.warehouse !== name);
+        }
+        await applyView(view);
+    }
+
+    // тумблер «С других складов»: сервер пересчитывает распределение,
+    // свободные остатки и дефициты по новому режиму; ответ также несёт
+    // свежий warehouse_mode, transfers и sources
+    async function setWarehouseMode(enabled) {
+        const view = await api(API.edit, { action: 'set_warehouse_mode', enabled });
+        if (view && view.error) {
+            await whErrorMessage(view);
+            return;
         }
         await applyView(view);
     }
@@ -1356,6 +1373,47 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const name of names) {
             appendWarehouseCard(warehouseList, name);
         }
+
+        // план перевозок: что и откуда везти на основной склад
+        renderTransfers();
+    }
+
+    // панель «План перевозок»: диспетчер видит, какие склады и какие
+    // ресурсы поставляют на основной склад (transfers из ответа сервера)
+    function renderTransfers() {
+        const transfers = (state.whMode && (state.view || {}).transfers) || [];
+        whTransfers.classList.toggle('hidden', !transfers.length);
+        whTransfers.innerHTML = '';
+        if (!transfers.length) return;
+        const title = document.createElement('div');
+        title.className = 'wh-transfers-title';
+        title.textContent = 'План перевозок на основной склад';
+        whTransfers.appendChild(title);
+        let totalQty = 0;
+        for (const transfer of transfers) {
+            const entries = Object.entries(transfer.items || {});
+            const qty = entries.reduce((sum, [, n]) => sum + n, 0);
+            totalQty += qty;
+            const rowEl = document.createElement('div');
+            rowEl.className = 'wh-transfer';
+            const chip = document.createElement('span');
+            chip.className = `wh-chip ${warehouseColor(transfer.from)}`;
+            chip.setAttribute('aria-hidden', 'true');
+            const route = document.createElement('span');
+            route.className = 'wh-transfer-route';
+            route.textContent = warehouseDisplayName(transfer.from);
+            const items = document.createElement('span');
+            items.className = 'wh-transfer-items';
+            items.textContent = entries.map(([code, n]) => `${code} ×${n}`).join(', ');
+            rowEl.title = `${warehouseDisplayName(transfer.from)} → основной склад: `
+                + items.textContent;
+            rowEl.append(chip, route, items);
+            whTransfers.appendChild(rowEl);
+        }
+        const total = document.createElement('div');
+        total.className = 'wh-transfer-total';
+        total.textContent = `Всего к перевозке: ${totalQty} ед.`;
+        whTransfers.appendChild(total);
     }
 
     // выбор склада-получателя для нового ресурса: форма откроется в карточке
@@ -1837,6 +1895,11 @@ document.addEventListener('DOMContentLoaded', () => {
             await showServerError(view);
             return;
         }
+        if (view && typeof view.warehouse_mode === 'boolean') {
+            // тумблер «С других складов» следует за сервером: он источник
+            // истины по режиму расчёта (панели, дефициты, transfers)
+            syncWarehouseMode(view);
+        }
         state.view = view;
         render();
         if (successText) showStatus(successText, 'success');
@@ -1844,15 +1907,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     importBtn.addEventListener('click', () => importInput.click());
 
-    // режим следует за набором: импорт файла со складами включает тумблер,
-    // файл без складов выключает его (включить вручную можно всегда)
+    // режим следует за сервером: тот честно пересчитывает распределение и
+    // сообщает своё состояние в warehouse_mode; наличие складов — запасной
+    // признак для ответов без поля (импорт файла со складами включает
+    // тумблер, файл без складов выключает его)
     function syncWarehouseMode(view) {
-        const hasWarehouses = Boolean(
-            view && view.warehouses && Object.keys(view.warehouses).length
-        );
-        state.whMode = hasWarehouses;
+        const mode = view && typeof view.warehouse_mode === 'boolean'
+            ? view.warehouse_mode
+            : Boolean(view && view.warehouses && Object.keys(view.warehouses).length);
+        state.whMode = mode;
         try {
-            localStorage.setItem('hih_wh_mode', hasWarehouses ? '1' : '0');
+            localStorage.setItem('hih_wh_mode', mode ? '1' : '0');
         } catch { /* приватный режим */ }
     }
 
